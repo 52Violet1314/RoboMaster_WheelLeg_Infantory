@@ -2,6 +2,32 @@
 
 #include <math.h>
 
+#if CHASSIS_YAW_FOLLOW_GIMBAL
+namespace {
+constexpr TickType_t kGimbalYawMaxAgeTicks = pdMS_TO_TICKS(20);
+constexpr float kFullTurnRad = 6.283185307179586f;
+}  // namespace
+
+void ChassisYawState_Update(Classic_Data_t *data, bool yaw_angle_hold_enable) {
+    data->States_Data.yaw_err = 0.0f;
+    data->States_Data.d_yaw_err = 0.0f;
+    if (!yaw_angle_hold_enable) {
+        return;
+    }
+
+    data->States_Data.d_yaw_err = data->IMU_Data.delta_yaw;
+    const Gimbal_ControlSnapshot_t &gimbal = data->Gimbal_Data;
+    if (!gimbal.yaw_received ||
+        xTaskGetTickCount() - gimbal.yaw_received_tick > kGimbalYawMaxAgeTicks) {
+        return;
+    }
+
+    /* 两侧惯性 yaw 均向左转为正。LQR 误差取当前减目标，
+     * 折回 [-pi, pi]，使跨越 ±180 度时仍沿最短方向跟随。 */
+    data->States_Data.yaw_err = remainderf(
+            data->IMU_Data.yaw - gimbal.yaw.yaw, kFullTurnRad);
+}
+#else
 namespace {
 /* 只有遥控已松开、车身自身也基本停转时才捕获当前航向。
  * 进入/退出使用不同阈值，避免 IMU 噪声在门限附近来回切换。 */
@@ -49,3 +75,4 @@ void ChassisYawState_Update(Classic_Data_t *data, bool yaw_angle_hold_enable) {
         data->States_Data.yaw_err = -3.1415926f;
     }
 }
+#endif

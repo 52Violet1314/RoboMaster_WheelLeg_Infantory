@@ -5,8 +5,11 @@
 
 #include "app_Data_Task.hpp"
 
-/* 构造 LQR yaw 两个反馈状态。遥控 yaw 指令与 IMU yaw 物理正方向相反，
- * 因此角速度误差按 current - (-target) 计算。 */
+/* 0: 原遥控转向及松杆锁角；1: 跟随云台惯性 yaw。 */
+#ifndef CHASSIS_YAW_FOLLOW_GIMBAL
+#define CHASSIS_YAW_FOLLOW_GIMBAL 1
+#endif
+
 void ChassisYawState_Update(Classic_Data_t *data, bool yaw_angle_hold_enable);
 
 #endif
