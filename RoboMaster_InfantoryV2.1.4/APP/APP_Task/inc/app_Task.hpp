@@ -24,6 +24,9 @@ extern TaskHandle_t INS_TaskHandle;
 extern QueueHandle_t HI14_RxQueueHandle;
 extern QueueHandle_t IMU_ControlQueueHandle;
 extern QueueHandle_t Remote_ControlQueueHandle;
+extern QueueHandle_t Remote_GimbalQueueHandle;
+extern QueueHandle_t Gimbal_RxQueueHandle;
+extern QueueHandle_t Gimbal_ControlQueueHandle;
 extern QueueHandle_t Motor_ControlQueueHandle;
 
 /* 成品 IMU / 遥控数据超过 10 ms 未更新时置位；Calculate 统一读取。 */

@@ -1,4 +1,6 @@
 #include "bsp_fdcan.h"
+#include "app_GimbalLink_Task.h"
+#include "gimbal_link_protocol.h"
 #include "app_motor.h"
 #include "bsp_uart.h"
 #include <string.h>
@@ -180,6 +182,8 @@ static uint8_t dm_motor_feedback_valid(const FDCAN_RxHeaderTypeDef *header,
 
 void bsp_can_init(void) {
 
+  /* 板间链路使用经典 CAN，80 MHz / (1 + 59 + 20) = 1 Mbit/s。 */
+  bsp_fdcan_set_baud(&hfdcan3, CAN_CLASS, CAN_BR_1M);
   can_filter_init();
   HAL_FDCAN_Start(&hfdcan1); // 开启FDCAN
   HAL_FDCAN_Start(&hfdcan2);
@@ -254,14 +258,14 @@ void can_filter_init(void) {
   fdcan_filter2_fifo1.FilterID1 = 0x097; // 拨弹 DM_3507 反馈
   fdcan_filter2_fifo1.FilterID2 = 0x098; // yaw DM_4310 反馈
 
-  FDCAN_FilterTypeDef fdcan_filter3;
-
-  fdcan_filter3.IdType = FDCAN_STANDARD_ID;             // 标准ID
-  fdcan_filter3.FilterIndex = 0;                        // 滤波器索引
-  fdcan_filter3.FilterType = FDCAN_FILTER_RANGE;        // 范围过滤模式
-  fdcan_filter3.FilterConfig = FDCAN_FILTER_TO_RXFIFO0; // 过滤器0关联到FIFO0
-  fdcan_filter3.FilterID1 = 0x00;                       // 起始ID
-  fdcan_filter3.FilterID2 = 0x7FF; // 结束ID，允许接收所有标准ID
+  FDCAN_FilterTypeDef fdcan_filter3 = {
+      .IdType = FDCAN_STANDARD_ID,
+      .FilterIndex = 0,
+      .FilterType = FDCAN_FILTER_DUAL,
+      .FilterConfig = FDCAN_FILTER_TO_RXFIFO0,
+      .FilterID1 = GIMBAL_LINK_COMMAND_ID,
+      .FilterID2 = GIMBAL_LINK_YAW_ID,
+  };
 
   HAL_FDCAN_ConfigFilter(&hfdcan1, &fdcan_filter); // 接收ID2
   // 只允许匹配的消息进入FIFO0，拒绝不匹配的标准ID和扩展ID,不接受远程帧
@@ -279,9 +283,8 @@ void can_filter_init(void) {
   HAL_FDCAN_ConfigFifoWatermark(&hfdcan2, FDCAN_CFG_RX_FIFO1, 1);
 
   HAL_FDCAN_ConfigFilter(&hfdcan3, &fdcan_filter3); // FDCAN3滤波器配置
-  HAL_FDCAN_ConfigGlobalFilter(&hfdcan3, FDCAN_ACCEPT_IN_RX_FIFO0,
-                               FDCAN_ACCEPT_IN_RX_FIFO0, FDCAN_FILTER_REMOTE,
-                               FDCAN_FILTER_REMOTE);
+  HAL_FDCAN_ConfigGlobalFilter(&hfdcan3, FDCAN_REJECT, FDCAN_REJECT,
+                               FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE);
   HAL_FDCAN_ConfigFifoWatermark(&hfdcan3, FDCAN_CFG_RX_FIFO0, 1);
 }
 
@@ -449,6 +452,10 @@ volatile uint32_t fdcan3_rx_fifo1_full_count = 0;
 uint8_t fdcanx_send_data(hcan_t *hfdcan, uint16_t id, uint8_t *data,
                          uint32_t len) {
   FDCAN_TxHeaderTypeDef pTxHeader = pTxHeaderBase;
+  if (hfdcan == &hfdcan3) {
+    pTxHeader.FDFormat = FDCAN_CLASSIC_CAN;
+    pTxHeader.BitRateSwitch = FDCAN_BRS_OFF;
+  }
   pTxHeader.Identifier = id;
   pTxHeader.DataLength = len_to_dlc(len);
   if (HAL_FDCAN_AddMessageToTxFifoQ(hfdcan, &pTxHeader, data) != HAL_OK) {
@@ -564,17 +571,15 @@ void fdcan2_rx_fifo1_callback(void) {
 
 void fdcan3_rx_callback(void) {
   uint8_t buf[64];
-  uint16_t rec_id;
-  // 解析接收数据
   FDCAN_RxHeaderTypeDef pRxHeader;
-  
+
   while (HAL_FDCAN_GetRxMessage(&hfdcan3, FDCAN_RX_FIFO0, &pRxHeader, buf) ==
          HAL_OK) {
-    rec_id = pRxHeader.Identifier;    
-    switch (rec_id) {
-    default:
-      // 忽略其他ID
-      break;
+    if (pRxHeader.IdType == FDCAN_STANDARD_ID &&
+        pRxHeader.RxFrameType == FDCAN_DATA_FRAME &&
+        pRxHeader.FDFormat == FDCAN_CLASSIC_CAN &&
+        pRxHeader.DataLength == FDCAN_DLC_BYTES_8) {
+      GimbalLink_RxFromISR(pRxHeader.Identifier, buf);
     }
   }
 }

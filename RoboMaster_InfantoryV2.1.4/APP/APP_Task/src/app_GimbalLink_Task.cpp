@@ -1,0 +1,97 @@
+#include "app_GimbalLink_Task.h"
+#include "app_Task.hpp"
+#include "bsp_fdcan.h"
+
+struct GimbalLink_RxSequence {
+    TickType_t last_valid_tick;
+    uint8_t last_sequence;
+    bool initialized;
+};
+
+static bool GimbalLink_AcceptSequence(GimbalLink_RxSequence &state,
+                                     uint8_t sequence, TickType_t now) {
+    const uint8_t advance = static_cast<uint8_t>(sequence - state.last_sequence);
+    const bool accepted = !state.initialized ||
+                          now - state.last_valid_tick > pdMS_TO_TICKS(100) ||
+                          (advance > 0U && advance < 128U);
+    state.last_valid_tick = now;
+    if (accepted) {
+        state.initialized = true;
+        state.last_sequence = sequence;
+    }
+    return accepted;
+}
+
+void GimbalLink_RxFromISR(uint32_t id, const uint8_t data[8]) {
+    if (Gimbal_RxQueueHandle == NULL) {
+        return;
+    }
+    /* 仅由 FDCAN3 ISR 更新，各类型保留各自最后一帧和接收时间。 */
+    static Gimbal_ControlSnapshot_t snapshot = {};
+    static GimbalLink_RxSequence chassis_sequence = {};
+    static GimbalLink_RxSequence mouse_sequence = {};
+    const TickType_t now = xTaskGetTickCountFromISR();
+
+    if (id == GIMBAL_LINK_YAW_ID) {
+        if (!GimbalLink_DecodeYaw(data, &snapshot.yaw)) {
+            return;
+        }
+        snapshot.yaw_received_tick = now;
+        snapshot.yaw_received = true;
+    } else if (id == GIMBAL_LINK_COMMAND_ID) {
+        GimbalChassisCommand_t command;
+        uint8_t action;
+        if (GimbalLink_DecodeChassis(data, &command) &&
+            GimbalLink_AcceptSequence(chassis_sequence, data[0], now)) {
+            snapshot.chassis = command;
+            snapshot.chassis_received_tick = now;
+            snapshot.chassis_received = true;
+        } else if (GimbalLink_DecodeMouse(data, &action) &&
+                   GimbalLink_AcceptSequence(mouse_sequence, data[0], now)) {
+            snapshot.mouse_action = action;
+            snapshot.mouse_received_tick = now;
+            snapshot.mouse_received = true;
+        } else {
+            return;
+        }
+    } else {
+        return;
+    }
+    BaseType_t higher_priority_task_woken = pdFALSE;
+    xQueueOverwriteFromISR(Gimbal_RxQueueHandle, &snapshot, &higher_priority_task_woken);
+    portYIELD_FROM_ISR(higher_priority_task_woken);
+}
+
+void app_GimbalLink_Task(void *pvParameters) {
+    (void)pvParameters;
+    const TickType_t send_period = pdMS_TO_TICKS(10);
+    TickType_t xLastWakeTime = xTaskGetTickCount();
+    TickType_t last_send_tick = xLastWakeTime - send_period;
+    Remote_ControlSnapshot_t remote = {};
+    Gimbal_ControlSnapshot_t gimbal;
+    uint8_t sequence = 0U;
+
+    while (1) {
+        if (Remote_GimbalQueueHandle != NULL) {
+            xQueueReceive(Remote_GimbalQueueHandle, &remote, 0);
+        }
+        if ((Gimbal_RxQueueHandle != NULL) && (Gimbal_ControlQueueHandle != NULL) &&
+            (xQueueReceive(Gimbal_RxQueueHandle, &gimbal, 0) == pdPASS)) {
+            xQueueOverwrite(Gimbal_ControlQueueHandle, &gimbal);
+        }
+
+        const TickType_t now = xTaskGetTickCount();
+        if (now - last_send_tick >= send_period) {
+            last_send_tick = now;
+            const bool enabled = remote_data_timeout_flag == 0U && remote.total_enable != 0U;
+            uint8_t data[GIMBAL_LINK_FRAME_SIZE];
+            /* 底盘遥控 yaw 与左转为正的 IMU 方向相反。Pitch 暂沿用摇杆符号。 */
+            GimbalLink_EncodeRemote(-remote.target_yaw_vel, remote.target_gimbal_pitch_vel,
+                                    enabled, sequence, data);
+            if (fdcanx_send_data(&hfdcan3, GIMBAL_LINK_REMOTE_ID, data, sizeof(data)) == 0U) {
+                ++sequence;
+            }
+        }
+        vTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(1));
+    }
+}

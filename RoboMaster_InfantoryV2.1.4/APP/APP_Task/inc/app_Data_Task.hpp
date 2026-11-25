@@ -6,6 +6,7 @@
 #include "main.h"
 #include "app_motor.h"
 #include "bsp_UART.h"
+#include "gimbal_link_protocol.h"
 
 typedef struct {
     /* 控制层 IMU 姿态：pitch/delta_pitch 为低头正；yaw/delta_yaw 保持
@@ -79,8 +80,22 @@ typedef struct {
     Motor_Data_t chassis_motor_data;
 } Motor_ControlSnapshot_t;
 
+/* ???????????? CAN ?? tick? */
+typedef struct {
+    GimbalYaw_Data_t yaw;
+    GimbalChassisCommand_t chassis;
+    TickType_t yaw_received_tick;
+    TickType_t chassis_received_tick;
+    TickType_t mouse_received_tick;
+    uint8_t mouse_action;
+    bool yaw_received;
+    bool chassis_received;
+    bool mouse_received;
+} Gimbal_ControlSnapshot_t;
+
 typedef struct {
     IMU_Data_t IMU_Data;
+    Gimbal_ControlSnapshot_t Gimbal_Data;
     Motor_Data_t Motor_Data;
 
     struct {

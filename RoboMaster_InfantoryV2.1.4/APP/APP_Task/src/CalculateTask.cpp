@@ -275,7 +275,7 @@ void CaculateTask(void *pvParameters) {
     // uart_print("CaculateTask start\r\n");
     TickType_t xLastWakeTime = xTaskGetTickCount();
     uint32_t last_cal_tick = 0;  // 使用 htim5 微秒计数器跟踪真实 dt
-    /* Calculate 只读取这三份队列快照，不直接读取 ISR/解析任务正在写的
+    /* Calculate 只读取队列快照，不直接读取 ISR/解析任务正在写的
      * 成品数据。队列均为深度 1；本轮没有新快照时继续使用上一次完整副本。 */
     IMU_ControlSnapshot_t imu_snapshot = {};
     Remote_ControlSnapshot_t remote_snapshot = {};
@@ -308,6 +308,9 @@ void CaculateTask(void *pvParameters) {
 
         /* Classic_Data 从这里起由 Calculate 持有并使用本周期输入快照。 */
         pClassicData->IMU_Data = imu_snapshot.data;
+        if (Gimbal_ControlQueueHandle != NULL) {
+            xQueueReceive(Gimbal_ControlQueueHandle, &pClassicData->Gimbal_Data, 0);
+        }
         pClassicData->Target_Data.Target_X_vel = remote_snapshot.target_x_vel;
         pClassicData->Target_Data.Target_Y_vel = remote_snapshot.target_y_vel;
         pClassicData->Target_Data.Target_yaw_vel = remote_snapshot.target_yaw_vel;

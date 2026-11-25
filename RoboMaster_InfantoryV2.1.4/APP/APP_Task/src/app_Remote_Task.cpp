@@ -52,10 +52,14 @@ void app_Remote_Task(void *pvParameters) {
         }
         /* 此任务将 SBUS 帧解包成四摇杆、两旋钮、四开关的成品命令快照；
          * CalculateTask 只消费快照并决定这些指令是否接入实际控制。 */
-        if (remote_updated && (Remote_ControlQueueHandle != NULL)) {
+        if (remote_updated) {
             Remote_ParseControlSnapshot(&remote_snapshot, &SBUS_Data);
-            if (xQueueOverwrite(Remote_ControlQueueHandle, &remote_snapshot) == pdPASS) {
+            if ((Remote_ControlQueueHandle != NULL) &&
+                (xQueueOverwrite(Remote_ControlQueueHandle, &remote_snapshot) == pdPASS)) {
                 DataTimeout_MarkRemoteValid();
+            }
+            if (Remote_GimbalQueueHandle != NULL) {
+                xQueueOverwrite(Remote_GimbalQueueHandle, &remote_snapshot);
             }
         }
         vTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(1));

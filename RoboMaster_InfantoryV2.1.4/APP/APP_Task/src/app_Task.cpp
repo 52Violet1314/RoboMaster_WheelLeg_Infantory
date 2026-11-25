@@ -4,6 +4,7 @@
 #include "app_INSTask.hpp"
 #include "app_Data_Task.hpp"
 #include "app_Remote_Task.hpp"
+#include "app_GimbalLink_Task.h"
 #include "FreeRTOS.h"
 #include "WS2812.h"
 #include "app_main.hpp"
@@ -31,6 +32,10 @@ TaskHandle_t INS_TaskHandle;
 QueueHandle_t HI14_RxQueueHandle;
 QueueHandle_t IMU_ControlQueueHandle;
 QueueHandle_t Remote_ControlQueueHandle;
+QueueHandle_t Remote_GimbalQueueHandle;
+QueueHandle_t Gimbal_RxQueueHandle;
+QueueHandle_t Gimbal_ControlQueueHandle;
+TaskHandle_t GimbalLinkTaskHandle;
 QueueHandle_t Motor_ControlQueueHandle;
 TaskHandle_t DefalutHandle;
 TaskHandle_t RemoteTaskHandle;
@@ -87,6 +92,13 @@ void Task_Init(void) {
   IMU_ControlQueueHandle = xQueueCreate(1, sizeof(IMU_ControlSnapshot_t));
   Remote_ControlQueueHandle = xQueueCreate(1, sizeof(Remote_ControlSnapshot_t));
   Motor_ControlQueueHandle = xQueueCreate(1, sizeof(Motor_ControlSnapshot_t));
+  Remote_GimbalQueueHandle = xQueueCreate(1, sizeof(Remote_ControlSnapshot_t));
+  Gimbal_RxQueueHandle = xQueueCreate(1, sizeof(Gimbal_ControlSnapshot_t));
+  Gimbal_ControlQueueHandle = xQueueCreate(1, sizeof(Gimbal_ControlSnapshot_t));
+  if ((Remote_GimbalQueueHandle == NULL) || (Gimbal_RxQueueHandle == NULL) ||
+      (Gimbal_ControlQueueHandle == NULL)) {
+    uart_print_blocking("GimbalLinkQueueCreate fail\r\n");
+  }
   if ((IMU_ControlQueueHandle == NULL) ||
       (Remote_ControlQueueHandle == NULL) ||
       (Motor_ControlQueueHandle == NULL)) {
@@ -161,6 +173,11 @@ void CreatTask(void) {
   res =xTaskCreate(app_Remote_Task, "Remote", 256 * 4, NULL, 8, &RemoteTaskHandle);
   if (res != pdPASS) {
     uart_print_blocking("RemoteTaskCreate fail\r\n");
+  }
+  /* 512 ? StackType_t?H7 ?? 2 KiB?????????????????? CAN ??? */
+  res = xTaskCreate(app_GimbalLink_Task, "GimbalLink", 256 * 2, NULL, 7, &GimbalLinkTaskHandle);
+  if (res != pdPASS) {
+    uart_print_blocking("GimbalLinkTaskCreate fail\r\n");
   }
   res = xTaskCreate(MotorControlTask,"Control",256 * 4,&Classic_Data,8,&ControlHandle);
   if (res != pdPASS) {

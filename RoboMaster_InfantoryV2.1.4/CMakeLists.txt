@@ -33,9 +33,9 @@ enable_language(C CXX ASM)
 file(GLOB_RECURSE CORE_SRCS "Core/Src/*.c")
 file(GLOB_RECURSE CORE_CPP_SRCS "Core/Src/*.cpp")  # 修复：改为.cpp文件
 file(GLOB_RECURSE HARDWARE_SRCS "HardWare/*.c")
-file(GLOB_RECURSE APP_TASK_SRCS "APP/APP_Task/src/*.cpp")
+file(GLOB_RECURSE APP_TASK_SRCS CONFIGURE_DEPENDS "APP/APP_Task/src/*.cpp")
 file(GLOB_RECURSE APP_SRCS CONFIGURE_DEPENDS "APP/src/*.cpp")
-file(GLOB_RECURSE APP_C_SRCS "APP/src/*.c")  # 新增：收集APP目录下的C文件
+file(GLOB_RECURSE APP_C_SRCS CONFIGURE_DEPENDS "APP/src/*.c")  # 新增：收集APP目录下的C文件
 file(GLOB_RECURSE BSP_SRCS "BSP/*.c")
 
 # 排除 Core/Src/system_stm32h7xx.c，避免重复定义
