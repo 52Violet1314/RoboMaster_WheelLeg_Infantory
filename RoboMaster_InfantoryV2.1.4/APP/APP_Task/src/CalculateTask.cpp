@@ -155,15 +155,8 @@ static void ChassisMotors_RecoveryStep(uint32_t i) {
     monitored_count = 4U;
 #endif
     if (i < monitored_count) {
-        if (dm_motor_feedback_is_timeout(i) || dm_motor_driver_fault_state[i] ||
-            motors[i]->ID == 0U) {
-            static const DM_Motor_Model_t models[] = {
-                DM_MOTOR_MODEL_8009, DM_MOTOR_MODEL_8009,
-                DM_MOTOR_MODEL_8009, DM_MOTOR_MODEL_8009,
-                DM_MOTOR_MODEL_3519, DM_MOTOR_MODEL_3519,
-            };
-            DM_Motor_Init(motors[i], models[i], (uint16_t)(0x051U + i),
-                          DM_MOTOR_MODE_MIT, i < 4U ? &hfdcan1 : &hfdcan2);
+        if (dm_motor_feedback_is_timeout(i) || dm_motor_driver_fault_state[i]) {
+            DM_Motor_Enable(motors[i]);
         } else {
             DM_Motor_MIT_Control(motors[i], 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
         }
@@ -360,10 +353,9 @@ void CaculateTask(void *pvParameters) {
         ControlHealth_Data_Print(imu_snapshot_updated, remote_snapshot_updated,
                                  motor_snapshot_updated, motor_health.motor_feedback_fault,
                                  motor_health.hip_driver_fault, motor_snapshot);
-        if (motor_health.motor_feedback_fault || motor_recovery_started ||
-            ControlInputs_HaveTimeout()) {
+        if (motor_health.motor_feedback_fault || ControlInputs_HaveTimeout()) {
             lqr_length_qualified = false;
-            if (motor_health.motor_feedback_fault || motor_recovery_started) {
+            if (motor_health.motor_feedback_fault) {
                 dm_motor_recovery_active = 1U;
                 const TickType_t now = xTaskGetTickCount();
                 /* 每拍处理一台：异常发使能，正常发零扭矩。 */
@@ -377,10 +369,6 @@ void CaculateTask(void *pvParameters) {
 #else
                     motor_recovery_index = (motor_recovery_index + 1U) % 6U;
 #endif
-                    /* 已开始的轮询必须走完，避免故障标志中途清除而跳过轮毂。 */
-                    if (motor_recovery_index == 0U && !motor_health.motor_feedback_fault) {
-                        motor_recovery_started = false;
-                    }
                 }
             } else {
                 dm_motor_recovery_active = 0U;
