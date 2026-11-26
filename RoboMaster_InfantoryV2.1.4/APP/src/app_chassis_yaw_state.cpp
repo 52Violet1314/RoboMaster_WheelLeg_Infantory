@@ -26,6 +26,9 @@ void ChassisYawState_Update(Classic_Data_t *data, bool yaw_angle_hold_enable) {
      * 折回 [-pi, pi]，使跨越 ±180 度时仍沿最短方向跟随。 */
     data->States_Data.yaw_err = remainderf(
             data->IMU_Data.yaw - gimbal.yaw.yaw, kFullTurnRad);
+    /* 两侧 yaw 角速度采用相同正方向和 rad/s 单位。 */
+    data->States_Data.d_yaw_err =
+            data->IMU_Data.delta_yaw - gimbal.yaw.delta_yaw;
 }
 #else
 namespace {
