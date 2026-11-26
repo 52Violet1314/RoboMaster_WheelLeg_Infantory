@@ -7,7 +7,6 @@
 #include "app_main.hpp"
 #include "app_motor.h"
 #include "bsp_UART.h"
-#include "bsp_fdcan.h"
 #include "fdcan.h"
 #include "main.h"
 #include "queue.h"
@@ -29,11 +28,6 @@ void MotorControlTask(void *pvParameters) {
     Classic_Data_t *Classic_Data = (Classic_Data_t *) pvParameters;
     while (1) {
         xEventGroupWaitBits(ControlEventGroup, Calculate_OK_BIT, pdTRUE, pdTRUE, portMAX_DELAY);
-        if (dm_motor_recovery_active != 0U) {
-            DM_Motor_Speed_Control(&DM_3507, 0.0f);
-            vTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(1));
-            continue;
-        }
         if (Classic_Data->Contronller_Data.total_enable == 0U) {
             DM_Motor_MIT_Control(&DM_8009P1, 0.0f, 0.0f, 0.0f, 0.0f, 0);
             DM_Motor_MIT_Control(&DM_8009P2, 0.0f, 0.0f, 0.0f, 0.0f, 0);

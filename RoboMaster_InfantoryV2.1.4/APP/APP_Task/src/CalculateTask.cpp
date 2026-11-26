@@ -142,8 +142,8 @@ static void ChassisMotors_InitAndSendZero(void) {
     DM_Motor_Speed_Control(&DM_3507, 0.0f);
 }
 
-/* 电机故障恢复的单个阶段：发送零扭矩或发送使能。 */
-static void ChassisMotors_RecoveryStep(uint32_t i) {
+/* 电机反馈故障时先发送零指令，再发送使能。 */
+static void ChassisMotors_RecoverFromFeedbackFault(void) {
     static DM_Motor_t *const motors[] = {
         &DM_8009P1, &DM_8009P2, &DM_8009P3, &DM_8009P4,
         &DM_3519L, &DM_3519R,
@@ -154,13 +154,18 @@ static void ChassisMotors_RecoveryStep(uint32_t i) {
     /* 四髋接线调试只触及已接的 P1~P4，绝不向未接电机反复广播使能。 */
     monitored_count = 4U;
 #endif
-    if (i < monitored_count) {
+    for (uint32_t i = 0; i < monitored_count; ++i) {
         if (motors[i]->ID != 0U) {
-            if (dm_motor_feedback_is_timeout(i) || dm_motor_driver_fault_state[i]) {
-                DM_Motor_Enable(motors[i]);
-            } else {
+            if (motors[i]->MODE == DM_MOTOR_MODE_MIT) {
                 DM_Motor_MIT_Control(motors[i], 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+            } else if (motors[i]->MODE == DM_MOTOR_MODE_SPEED) {
+                DM_Motor_Speed_Control(motors[i], 0.0f);
             }
+        }
+    }
+    for (uint32_t i = 0; i < monitored_count; ++i) {
+        if (motors[i]->ID != 0U) {
+            DM_Motor_Enable(motors[i]);
         }
     }
 }
@@ -273,10 +278,9 @@ void CaculateTask(void *pvParameters) {
     IMU_ControlSnapshot_t imu_snapshot = {};
     Remote_ControlSnapshot_t remote_snapshot = {};
     Motor_ControlSnapshot_t motor_snapshot = {};
-    constexpr TickType_t kMotorRecoveryStepPeriod = pdMS_TO_TICKS(1);
-    bool motor_recovery_started = false;
-    uint32_t motor_recovery_index = 0U;
-    TickType_t motor_recovery_tick = 0;
+    constexpr TickType_t kMotorTimeoutReenablePeriod = pdMS_TO_TICKS(10);
+    bool motor_fault_reenable_sent = false;
+    TickType_t motor_fault_reenable_tick = 0;
     float shaped_target_x_vel = 0.0f;
     while (1) {
         IMU_ControlSnapshot_t received_imu;
@@ -358,24 +362,15 @@ void CaculateTask(void *pvParameters) {
         if (motor_health.motor_feedback_fault || ControlInputs_HaveTimeout()) {
             lqr_length_qualified = false;
             if (motor_health.motor_feedback_fault) {
-                dm_motor_recovery_active = 1U;
                 const TickType_t now = xTaskGetTickCount();
-                /* 每拍处理一台：异常发使能，正常发零扭矩。 */
-                if (!motor_recovery_started ||
-                    now - motor_recovery_tick >= kMotorRecoveryStepPeriod) {
-                    ChassisMotors_RecoveryStep(motor_recovery_index);
-                    motor_recovery_tick = now;
-                    motor_recovery_started = true;
-#if DM_FOUR_HIP_COMMISSIONING_BYPASS
-                    motor_recovery_index = (motor_recovery_index + 1U) % 4U;
-#else
-                    motor_recovery_index = (motor_recovery_index + 1U) % 6U;
-#endif
+                /* 首次故障立即恢复；反馈持续超时则每 10 ms 再尝试一次。 */
+                const bool timeout_retry_due = dm_motor_feedback_timeout_flag != 0U &&
+                    now - motor_fault_reenable_tick >= kMotorTimeoutReenablePeriod;
+                if (!motor_fault_reenable_sent || timeout_retry_due) {
+                    ChassisMotors_RecoverFromFeedbackFault();
+                    motor_fault_reenable_tick = now;
+                    motor_fault_reenable_sent = true;
                 }
-            } else {
-                dm_motor_recovery_active = 0U;
-                motor_recovery_started = false;
-                motor_recovery_index = 0U;
             }
             shaped_target_x_vel = 0.0f;
             ChassisControl_ClearOutputs(pClassicData);
@@ -383,9 +378,7 @@ void CaculateTask(void *pvParameters) {
             vTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(1));
             continue;
         }
-        motor_recovery_started = false;
-        motor_recovery_index = 0U;
-        dm_motor_recovery_active = 0U;
+        motor_fault_reenable_sent = false;
 
         // ====== 计算本周期真实时间步长 (s) ======
         uint32_t now_tick = __HAL_TIM_GET_COUNTER(&htim5);

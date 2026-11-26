@@ -25,7 +25,6 @@ volatile DM_Motor_Fault_Record_t dm_motor_fault_record = {0};
 volatile uint8_t dm_motor_driver_fault_state[8] = {0};
 volatile uint8_t dm_motor_driver_fault_flag = 0U;
 volatile uint8_t dm_motor_feedback_timeout_flag = 1U;
-volatile uint8_t dm_motor_recovery_active = 0U;
 
 #define DM_MOTOR_FEEDBACK_COUNT       8U
 /* 安全门只监管四髋和两轮毂；拨弹、云台均为独立上装。 */
@@ -35,13 +34,10 @@ volatile uint8_t dm_motor_recovery_active = 0U;
 static volatile TickType_t dm_motor_last_feedback_tick[DM_MOTOR_FEEDBACK_COUNT] = {0};
 static StaticTimer_t dm_motor_timeout_timer_buffer;
 static TimerHandle_t dm_motor_timeout_timer = NULL;
-
-uint8_t dm_motor_feedback_is_timeout(uint32_t index) {
-  if (index >= DM_CHASSIS_FEEDBACK_COUNT) return 1U;
-  TickType_t last = dm_motor_last_feedback_tick[index];
-  return last == 0U ||
-         (xTaskGetTickCount() - last) > pdMS_TO_TICKS(DM_MOTOR_FEEDBACK_TIMEOUT_MS);
-}
+/* ISR/发送失败只置位请求；重置放到软件定时器任务执行。 */
+static volatile uint8_t fdcan_reset_requested[2] = {0U, 0U};
+static volatile uint8_t fdcan_reset_active[2] = {0U, 0U};
+static void fdcan_service_reset(void);
 
 /* CAN RX 中断完成协议校验和物理量解码后，将八台电机的最新完整副本
  * 作为一个快照交给 Calculate。队列深度固定为 1，只保留最新一帧，绝不
@@ -95,6 +91,7 @@ static void motor_control_snapshot_publish_from_isr(void) {
 }
 
 static void dm_motor_timeout_timer_callback(TimerHandle_t xTimer) {
+  fdcan_service_reset();
   TickType_t now = xTaskGetTickCount();
   uint32_t required_feedback_count = DM_CHASSIS_FEEDBACK_COUNT;
   (void)xTimer;
@@ -104,6 +101,11 @@ static void dm_motor_timeout_timer_callback(TimerHandle_t xTimer) {
   required_feedback_count = 4U;
 #endif
 
+  if (fdcan_reset_requested[0] || fdcan_reset_requested[1] ||
+      fdcan_reset_active[0] || fdcan_reset_active[1]) {
+    dm_motor_feedback_timeout_flag = 1U;
+    return;
+  }
   for (uint32_t i = 0; i < required_feedback_count; ++i) {
     TickType_t last = dm_motor_last_feedback_tick[i];
     if ((last == 0U) ||
@@ -459,6 +461,7 @@ volatile uint32_t fdcan3_rx_fifo1_full_count = 0;
 
 uint8_t fdcanx_send_data(hcan_t *hfdcan, uint16_t id, uint8_t *data,
                          uint32_t len) {
+  int index = hfdcan == &hfdcan1 ? 0 : (hfdcan == &hfdcan2 ? 1 : -1);
   FDCAN_TxHeaderTypeDef pTxHeader = pTxHeaderBase;
   if (hfdcan == &hfdcan3) {
     pTxHeader.FDFormat = FDCAN_CLASSIC_CAN;
@@ -466,7 +469,15 @@ uint8_t fdcanx_send_data(hcan_t *hfdcan, uint16_t id, uint8_t *data,
   }
   pTxHeader.Identifier = id;
   pTxHeader.DataLength = len_to_dlc(len);
-  if (HAL_FDCAN_AddMessageToTxFifoQ(hfdcan, &pTxHeader, data) != HAL_OK) {
+  taskENTER_CRITICAL();
+  if (index >= 0 && (fdcan_reset_requested[index] || fdcan_reset_active[index])) {
+    taskEXIT_CRITICAL();
+    return 1;
+  }
+  HAL_StatusTypeDef status = HAL_FDCAN_AddMessageToTxFifoQ(hfdcan, &pTxHeader, data);
+  if (status != HAL_OK && index >= 0) fdcan_reset_requested[index] = 1U;
+  taskEXIT_CRITICAL();
+  if (status != HAL_OK) {
     fdcan_tx_fail_count++;
     if (hfdcan == &hfdcan1) {
       fdcan1_tx_fifo_full_count++;
@@ -478,6 +489,78 @@ uint8_t fdcanx_send_data(hcan_t *hfdcan, uint16_t id, uint8_t *data,
     return 1;
   }
   return 0;
+}
+
+/* HAL_FDCAN_Init 清空该控制器的 Message RAM，因此重建其过滤器。 */
+static HAL_StatusTypeDef fdcan_restore_filters(FDCAN_HandleTypeDef *hfdcan) {
+  FDCAN_FilterTypeDef f = {0};
+  f.IdType = FDCAN_STANDARD_ID;
+  f.FilterIndex = 0U;
+  f.FilterType = FDCAN_FILTER_RANGE;
+  f.FilterConfig = FDCAN_FILTER_TO_RXFIFO0;
+  f.FilterID1 = hfdcan == &hfdcan1 ? 0x091U : 0x095U;
+  f.FilterID2 = hfdcan == &hfdcan1 ? 0x094U : 0x096U;
+  if (HAL_FDCAN_ConfigFilter(hfdcan, &f) != HAL_OK) return HAL_ERROR;
+  if (hfdcan == &hfdcan2) {
+    f.FilterIndex = 1U;
+    f.FilterType = FDCAN_FILTER_DUAL;
+    f.FilterConfig = FDCAN_FILTER_TO_RXFIFO1;
+    f.FilterID1 = 0x097U;
+    f.FilterID2 = 0x098U;
+    if (HAL_FDCAN_ConfigFilter(hfdcan, &f) != HAL_OK) return HAL_ERROR;
+  }
+  if (HAL_FDCAN_ConfigGlobalFilter(hfdcan, FDCAN_REJECT, FDCAN_REJECT,
+                                   FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE) != HAL_OK)
+    return HAL_ERROR;
+  if (HAL_FDCAN_ConfigRxFifoOverwrite(hfdcan, FDCAN_RX_FIFO0,
+                                      FDCAN_RX_FIFO_BLOCKING) != HAL_OK) return HAL_ERROR;
+  if (HAL_FDCAN_ConfigFifoWatermark(hfdcan, FDCAN_CFG_RX_FIFO0,
+                                    hfdcan == &hfdcan1 ? 5U : 1U) != HAL_OK) return HAL_ERROR;
+  if (hfdcan == &hfdcan2 &&
+      HAL_FDCAN_ConfigFifoWatermark(hfdcan, FDCAN_CFG_RX_FIFO1, 1U) != HAL_OK)
+    return HAL_ERROR;
+  return HAL_OK;
+}
+
+static void fdcan_service_reset(void) {
+  static TickType_t last_attempt[2] = {0U, 0U};
+  static uint8_t attempted[2] = {0U, 0U};
+  FDCAN_HandleTypeDef *const buses[2] = {&hfdcan1, &hfdcan2};
+  for (uint32_t i = 0; i < 2U; ++i) {
+    TickType_t now = xTaskGetTickCount();
+    if (!fdcan_reset_requested[i] ||
+        (attempted[i] && now - last_attempt[i] < pdMS_TO_TICKS(100))) continue;
+    last_attempt[i] = now;
+    attempted[i] = 1U;
+    fdcan_reset_active[i] = 1U;
+    FDCAN_HandleTypeDef *h = buses[i];
+    IRQn_Type irq0 = i == 0U ? FDCAN1_IT0_IRQn : FDCAN2_IT0_IRQn;
+    IRQn_Type irq1 = i == 0U ? FDCAN1_IT1_IRQn : FDCAN2_IT1_IRQn;
+    HAL_NVIC_DisableIRQ(irq0);
+    HAL_NVIC_DisableIRQ(irq1);
+    HAL_StatusTypeDef ok = HAL_FDCAN_Stop(h);
+    if (ok == HAL_OK) ok = HAL_FDCAN_Init(h);
+    if (ok == HAL_OK) ok = fdcan_restore_filters(h);
+    if (ok == HAL_OK) ok = HAL_FDCAN_Start(h);
+    if (ok == HAL_OK) {
+      uint32_t irqs = FDCAN_IT_RX_FIFO0_NEW_MESSAGE | FDCAN_IT_RX_FIFO0_FULL |
+                      FDCAN_IT_BUS_OFF | FDCAN_IT_ARB_PROTOCOL_ERROR |
+                      FDCAN_IT_DATA_PROTOCOL_ERROR | FDCAN_IT_ERROR_PASSIVE |
+                      FDCAN_IT_ERROR_WARNING;
+      if (i == 1U) irqs |= FDCAN_IT_RX_FIFO1_NEW_MESSAGE | FDCAN_IT_RX_FIFO1_FULL;
+      ok = HAL_FDCAN_ActivateNotification(h, irqs, 0);
+    }
+    if (ok == HAL_OK) {
+      uint32_t first = i == 0U ? 0U : 4U;
+      uint32_t end = i == 0U ? 4U : 6U;
+      for (uint32_t j = first; j < end; ++j) dm_motor_last_feedback_tick[j] = 0U;
+      if (i == 0U) fdcan1_restart_count++; else fdcan2_restart_count++;
+      fdcan_reset_requested[i] = 0U;
+      fdcan_reset_active[i] = 0U;
+    }
+    HAL_NVIC_EnableIRQ(irq0);
+    HAL_NVIC_EnableIRQ(irq1);
+  }
 }
 
 void fdcan1_rx_callback(void) {
@@ -629,9 +712,14 @@ void HAL_FDCAN_RxFifo1Callback(FDCAN_HandleTypeDef *hfdcan,
 }
 
 static void fdcan_restart_from_error_isr(FDCAN_HandleTypeDef *hfdcan) {
-  /* 保留 CubeMX 的时序、滤波器和 Message RAM 配置，仅重启该控制器。 */
-  SET_BIT(hfdcan->Instance->CCCR, FDCAN_CCCR_INIT);
-  CLEAR_BIT(hfdcan->Instance->CCCR, FDCAN_CCCR_INIT);
+  if (hfdcan == &hfdcan1 || hfdcan == &hfdcan2) {
+    /* Bus-off 时硬件已进入 INIT；取消旧发送请求，再请求退出 INIT。 */
+    hfdcan->Instance->TXBCR = hfdcan->Instance->TXBRP;
+    CLEAR_BIT(hfdcan->Instance->CCCR, FDCAN_CCCR_INIT);
+  } else {
+    SET_BIT(hfdcan->Instance->CCCR, FDCAN_CCCR_INIT);
+    CLEAR_BIT(hfdcan->Instance->CCCR, FDCAN_CCCR_INIT);
+  }
 
   if (hfdcan == &hfdcan1) {
     fdcan1_restart_count++;
@@ -645,6 +733,7 @@ static void fdcan_restart_from_error_isr(FDCAN_HandleTypeDef *hfdcan) {
 void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *hfdcan,
                                    uint32_t ErrorStatusITs) {
   uint8_t restart_required = 0;
+  int index = hfdcan == &hfdcan1 ? 0 : (hfdcan == &hfdcan2 ? 1 : -1);
 
   if (ErrorStatusITs & FDCAN_IR_BO) {
     if (hfdcan == &hfdcan1) {
@@ -654,7 +743,8 @@ void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *hfdcan,
     } else if (hfdcan == &hfdcan3) {
       fdcan3_bus_off_count++;
     }
-    restart_required = 1;
+    if (index >= 0) fdcan_reset_requested[index] = 1U;
+    else restart_required = 1;
   }
   if (ErrorStatusITs & FDCAN_IR_EP) {
     if (hfdcan == &hfdcan1) {
@@ -664,7 +754,8 @@ void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *hfdcan,
     } else if (hfdcan == &hfdcan3) {
       fdcan3_error_passive_count++;
     }
-    restart_required = 1;
+    if (index >= 0) fdcan_reset_requested[index] = 1U;
+    else restart_required = 1;
   }
   if (ErrorStatusITs & FDCAN_IR_EW) {
     if (hfdcan == &hfdcan1) {
@@ -674,7 +765,8 @@ void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *hfdcan,
     } else if (hfdcan == &hfdcan3) {
       fdcan3_error_warning_count++;
     }
-    restart_required = 1;
+    if (index >= 0) fdcan_reset_requested[index] = 1U;
+    else restart_required = 1;
   }
 
   if (restart_required) {

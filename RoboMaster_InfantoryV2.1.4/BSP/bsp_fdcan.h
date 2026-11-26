@@ -67,9 +67,6 @@ extern volatile uint8_t dm_motor_driver_fault_state[8];
 extern volatile uint8_t dm_motor_driver_fault_flag;
 /* 六台底盘达妙电机任一台超过 10 ms 未收到有效反馈时置位。 */
 extern volatile uint8_t dm_motor_feedback_timeout_flag;
-/* 电机故障时由恢复流程接管底盘电机发送。 */
-extern volatile uint8_t dm_motor_recovery_active;
-uint8_t dm_motor_feedback_is_timeout(uint32_t index);
 
 /*
  * 临时四髋电机接线调试开关。
