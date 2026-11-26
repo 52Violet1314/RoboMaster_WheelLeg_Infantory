@@ -25,6 +25,7 @@ volatile DM_Motor_Fault_Record_t dm_motor_fault_record = {0};
 volatile uint8_t dm_motor_driver_fault_state[8] = {0};
 volatile uint8_t dm_motor_driver_fault_flag = 0U;
 volatile uint8_t dm_motor_feedback_timeout_flag = 1U;
+volatile uint8_t dm_motor_recovery_active = 0U;
 
 #define DM_MOTOR_FEEDBACK_COUNT       8U
 /* 安全门只监管四髋和两轮毂；拨弹、云台均为独立上装。 */
@@ -38,6 +39,13 @@ static TimerHandle_t dm_motor_timeout_timer = NULL;
 static volatile uint8_t fdcan_reset_requested[2] = {0U, 0U};
 static volatile uint8_t fdcan_reset_active[2] = {0U, 0U};
 static void fdcan_service_reset(void);
+
+uint8_t dm_motor_feedback_is_timeout(uint32_t index) {
+  if (index >= DM_CHASSIS_FEEDBACK_COUNT) return 1U;
+  TickType_t last = dm_motor_last_feedback_tick[index];
+  return last == 0U ||
+         (xTaskGetTickCount() - last) > pdMS_TO_TICKS(DM_MOTOR_FEEDBACK_TIMEOUT_MS);
+}
 
 /* CAN RX 中断完成协议校验和物理量解码后，将八台电机的最新完整副本
  * 作为一个快照交给 Calculate。队列深度固定为 1，只保留最新一帧，绝不
