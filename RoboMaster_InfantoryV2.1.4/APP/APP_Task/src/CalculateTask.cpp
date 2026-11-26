@@ -280,7 +280,9 @@ void CaculateTask(void *pvParameters) {
     IMU_ControlSnapshot_t imu_snapshot = {};
     Remote_ControlSnapshot_t remote_snapshot = {};
     Motor_ControlSnapshot_t motor_snapshot = {};
+    constexpr TickType_t kMotorTimeoutReenablePeriod = pdMS_TO_TICKS(10);
     bool motor_fault_reenable_sent = false;
+    TickType_t motor_fault_reenable_tick = 0;
     float shaped_target_x_vel = 0.0f;
     while (1) {
         IMU_ControlSnapshot_t received_imu;
@@ -361,10 +363,16 @@ void CaculateTask(void *pvParameters) {
                                  motor_health.hip_driver_fault, motor_snapshot);
         if (motor_health.motor_feedback_fault || ControlInputs_HaveTimeout()) {
             lqr_length_qualified = false;
-            /* 同一段电机故障只尝试恢复一次，不能在 1 ms 控制周期反复刷使能帧。 */
-            if (motor_health.motor_feedback_fault && !motor_fault_reenable_sent) {
-                ChassisMotors_RecoverFromFeedbackFault();
-                motor_fault_reenable_sent = true;
+            if (motor_health.motor_feedback_fault) {
+                const TickType_t now = xTaskGetTickCount();
+                /* 首次故障立即恢复；反馈持续超时则每 10 ms 再尝试一次。 */
+                const bool timeout_retry_due = dm_motor_feedback_timeout_flag != 0U &&
+                    now - motor_fault_reenable_tick >= kMotorTimeoutReenablePeriod;
+                if (!motor_fault_reenable_sent || timeout_retry_due) {
+                    ChassisMotors_RecoverFromFeedbackFault();
+                    motor_fault_reenable_tick = now;
+                    motor_fault_reenable_sent = true;
+                }
             }
             shaped_target_x_vel = 0.0f;
             ChassisControl_ClearOutputs(pClassicData);
@@ -641,7 +649,7 @@ void CaculateTask(void *pvParameters) {
                  *                         （VMC车身系腿角：后摆正，不是地面系 theta）
                  * LegLengthPID_Data_Print- 7 列：目标腿长,左L0,右L0,左F0,右F0,左纯PID,右纯PID
                  *                         （腿长环跟踪与输出力）
-                 * IMU_Data_Print         - 10 列：roll,pitch,yaw,droll,dpitch,dyaw,ax,ay,az,accel_v
+                 * IMU_Data_Print         - 11 列：roll,pitch,yaw,droll,dpitch,dyaw,ax,ay,az,accel_v,gimbal_yaw
                  *                         （已完成原始HI14轴映射：pitch低头正，yaw左转正）
                  * State_Data_Print       - 12 列：10 个 LQR 状态 + 左右轮端扭矩指令 (N·m)
                  * LQR_State_Data_Print   - 14 列：X,dX,yaw,dyaw,thetaL,dthetaL,thetaR,dthetaR,
@@ -654,9 +662,9 @@ void CaculateTask(void *pvParameters) {
                 // Motor_Data_Print(pClassicData);          // 四髋电机角度/速度 + 左右轮速
                 // LEG_Data_Print(pClassicData);           // 腿长/腿角/腿速
                 // LegLengthPID_Data_Print(pClassicData);   // 腿长PID跟踪
-                // IMU_Data_Print(pClassicData);            // IMU 姿态与加速度
+                IMU_Data_Print(pClassicData);               // 底盘 IMU 和云台 Yaw
 #if GROUND_DETECTION_ENABLE || GROUND_DETECTION_OBSERVE_ENABLE
-                GroundDetection_Data_Print(pClassicData, ground_detection_active);
+                // GroundDetection_Data_Print(pClassicData, ground_detection_active); // 离地诊断
 #endif
                 // State_Data_Print(pClassicData);          // LQR 全状态 + 左右轮端扭矩指令
                 // LQR_State_Data_Print(pClassicData);         // LQR 误差 + 轮速 + Fw（震荡定位）
@@ -875,11 +883,16 @@ void Motor_Data_Print(Classic_Data_t *pClassicData) {
 }
 
 void IMU_Data_Print(Classic_Data_t *pClassicData) {
-    /* FireWater CSV: roll,pitch,yaw,droll,dpitch,dyaw,ax,ay,az,accel_v。
+    /* FireWater CSV: roll,pitch,yaw,droll,dpitch,dyaw,ax,ay,az,accel_v,gimbal_yaw。
      * 这是安装轴映射后的控制数据，不是 HI14 原始字段：pitch/ dpitch
      * 为低头正；yaw/dyaw 不取反，实车左转正。
-     * ax/ay/az 为 HI91 原始三轴加速度（g）；accel_v 为旋转并减重力后的竖直加速度（m/s²）。 */
-    const int value_milli[10] = {
+     * ax/ay/az 为 HI91 原始三轴加速度（g）；accel_v 为旋转并减重力后的竖直加速度（m/s²）。
+     * 第 11 列 gimbal_yaw 为 0x82 回传的云台惯性 Yaw（rad，左转为正）。
+     * 未收到或角度超出协议范围时打印 0.000；有效时显示最近一次收到的角度。 */
+    const auto &gimbal = pClassicData->Gimbal_Data;
+    const int gimbal_yaw_milli = gimbal.yaw_received && fabsf(gimbal.yaw.yaw) <= 3.141593f
+        ? (int)lroundf(gimbal.yaw.yaw * 1000.0f) : 0;
+    const int value_milli[11] = {
         (int)lroundf(pClassicData->IMU_Data.roll * 1000.0f),
         (int)lroundf(pClassicData->IMU_Data.pitch * 1000.0f),
         (int)lroundf(pClassicData->IMU_Data.yaw * 1000.0f),
@@ -890,9 +903,10 @@ void IMU_Data_Print(Classic_Data_t *pClassicData) {
         (int)lroundf(pClassicData->IMU_Data.accel[1] * 1000.0f),
         (int)lroundf(pClassicData->IMU_Data.accel[2] * 1000.0f),
         (int)lroundf(pClassicData->IMU_Data.accel_v * 1000.0f),
+        gimbal_yaw_milli,
     };
     uart_print("%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,"
-               "%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d\r\n",
+               "%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d\r\n",
                value_milli[0] < 0 ? '-' : ' ', abs(value_milli[0]) / 1000, abs(value_milli[0]) % 1000,
                value_milli[1] < 0 ? '-' : ' ', abs(value_milli[1]) / 1000, abs(value_milli[1]) % 1000,
                value_milli[2] < 0 ? '-' : ' ', abs(value_milli[2]) / 1000, abs(value_milli[2]) % 1000,
@@ -902,7 +916,8 @@ void IMU_Data_Print(Classic_Data_t *pClassicData) {
                value_milli[6] < 0 ? '-' : ' ', abs(value_milli[6]) / 1000, abs(value_milli[6]) % 1000,
                value_milli[7] < 0 ? '-' : ' ', abs(value_milli[7]) / 1000, abs(value_milli[7]) % 1000,
                value_milli[8] < 0 ? '-' : ' ', abs(value_milli[8]) / 1000, abs(value_milli[8]) % 1000,
-               value_milli[9] < 0 ? '-' : ' ', abs(value_milli[9]) / 1000, abs(value_milli[9]) % 1000);
+               value_milli[9] < 0 ? '-' : ' ', abs(value_milli[9]) / 1000, abs(value_milli[9]) % 1000,
+               value_milli[10] < 0 ? '-' : ' ', abs(value_milli[10]) / 1000, abs(value_milli[10]) % 1000);
 }
 
 void LegLengthPID_Data_Print(Classic_Data_t *pClassicData) {
