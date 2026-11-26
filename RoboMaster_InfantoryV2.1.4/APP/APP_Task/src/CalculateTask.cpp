@@ -652,7 +652,7 @@ void CaculateTask(void *pvParameters) {
                  *                         （VMC车身系腿角：后摆正，不是地面系 theta）
                  * LegLengthPID_Data_Print- 7 列：目标腿长,左L0,右L0,左F0,右F0,左纯PID,右纯PID
                  *                         （腿长环跟踪与输出力）
-                 * IMU_Data_Print         - 11 列：roll,pitch,yaw,droll,dpitch,dyaw,ax,ay,az,accel_v,gimbal_yaw
+                 * IMU_Data_Print         - 12 列：roll,pitch,yaw,droll,dpitch,dyaw,ax,ay,az,accel_v,gimbal_yaw,gimbal_dyaw
                  *                         （已完成原始HI14轴映射：pitch低头正，yaw左转正）
                  * State_Data_Print       - 12 列：10 个 LQR 状态 + 左右轮端扭矩指令 (N·m)
                  * LQR_State_Data_Print   - 14 列：X,dX,yaw,dyaw,thetaL,dthetaL,thetaR,dthetaR,
@@ -886,16 +886,16 @@ void Motor_Data_Print(Classic_Data_t *pClassicData) {
 }
 
 void IMU_Data_Print(Classic_Data_t *pClassicData) {
-    /* FireWater CSV: roll,pitch,yaw,droll,dpitch,dyaw,ax,ay,az,accel_v,gimbal_yaw。
+    /* FireWater CSV: roll,pitch,yaw,droll,dpitch,dyaw,ax,ay,az,accel_v,gimbal_yaw,gimbal_dyaw。
      * 这是安装轴映射后的控制数据，不是 HI14 原始字段：pitch/ dpitch
      * 为低头正；yaw/dyaw 不取反，实车左转正。
      * ax/ay/az 为 HI91 原始三轴加速度（g）；accel_v 为旋转并减重力后的竖直加速度（m/s²）。
-     * 第 11 列 gimbal_yaw 为 0x82 回传的云台惯性 Yaw（rad，左转为正）。
+     * 第 11 列 gimbal_yaw 为 0x82 回传的云台相对底盘角度（rad，左转为正）。
      * 未收到或角度超出协议范围时打印 0.000；有效时显示最近一次收到的角度。 */
     const auto &gimbal = pClassicData->Gimbal_Data;
     const int gimbal_yaw_milli = gimbal.yaw_received && fabsf(gimbal.yaw.yaw) <= 3.141593f
         ? (int)lroundf(gimbal.yaw.yaw * 1000.0f) : 0;
-    const int value_milli[11] = {
+    const int value_milli[12] = {
         (int)lroundf(pClassicData->IMU_Data.roll * 1000.0f),
         (int)lroundf(pClassicData->IMU_Data.pitch * 1000.0f),
         (int)lroundf(pClassicData->IMU_Data.yaw * 1000.0f),
@@ -907,9 +907,10 @@ void IMU_Data_Print(Classic_Data_t *pClassicData) {
         (int)lroundf(pClassicData->IMU_Data.accel[2] * 1000.0f),
         (int)lroundf(pClassicData->IMU_Data.accel_v * 1000.0f),
         gimbal_yaw_milli,
+        gimbal.yaw_received ? (int)lroundf(gimbal.yaw.delta_yaw * 1000.0f) : 0,
     };
     uart_print("%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,"
-               "%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d\r\n",
+               "%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d\r\n",
                value_milli[0] < 0 ? '-' : ' ', abs(value_milli[0]) / 1000, abs(value_milli[0]) % 1000,
                value_milli[1] < 0 ? '-' : ' ', abs(value_milli[1]) / 1000, abs(value_milli[1]) % 1000,
                value_milli[2] < 0 ? '-' : ' ', abs(value_milli[2]) / 1000, abs(value_milli[2]) % 1000,
@@ -920,7 +921,8 @@ void IMU_Data_Print(Classic_Data_t *pClassicData) {
                value_milli[7] < 0 ? '-' : ' ', abs(value_milli[7]) / 1000, abs(value_milli[7]) % 1000,
                value_milli[8] < 0 ? '-' : ' ', abs(value_milli[8]) / 1000, abs(value_milli[8]) % 1000,
                value_milli[9] < 0 ? '-' : ' ', abs(value_milli[9]) / 1000, abs(value_milli[9]) % 1000,
-               value_milli[10] < 0 ? '-' : ' ', abs(value_milli[10]) / 1000, abs(value_milli[10]) % 1000);
+               value_milli[10] < 0 ? '-' : ' ', abs(value_milli[10]) / 1000, abs(value_milli[10]) % 1000,
+               value_milli[11] < 0 ? '-' : ' ', abs(value_milli[11]) / 1000, abs(value_milli[11]) % 1000);
 }
 
 void LegLengthPID_Data_Print(Classic_Data_t *pClassicData) {

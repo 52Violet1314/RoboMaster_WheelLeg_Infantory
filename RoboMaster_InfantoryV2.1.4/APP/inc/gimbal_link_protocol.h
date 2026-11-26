@@ -10,7 +10,7 @@
 #define GIMBAL_LINK_FRAME_SIZE 8U
 
 typedef struct {
-    float yaw;        /* rad，惯性航向，左转为正 */
+    float yaw;        /* rad，云台相对底盘角度，左转为正 */
     float delta_yaw;  /* rad/s，云台 IMU Z 轴角速度 */
 } GimbalYaw_Data_t;
 

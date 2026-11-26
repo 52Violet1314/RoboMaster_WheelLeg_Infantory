@@ -5,7 +5,7 @@
 
 #include "app_Data_Task.hpp"
 
-/* 0: 原遥控转向及松杆锁角；1: 跟随云台惯性 yaw。 */
+/* 0: 原遥控转向及松杆锁角；1: 跟随云台相对底盘角度。 */
 #ifndef CHASSIS_YAW_FOLLOW_GIMBAL
 #define CHASSIS_YAW_FOLLOW_GIMBAL 1
 #endif

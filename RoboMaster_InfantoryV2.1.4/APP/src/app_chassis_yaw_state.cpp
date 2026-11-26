@@ -4,7 +4,6 @@
 
 #if CHASSIS_YAW_FOLLOW_GIMBAL
 namespace {
-constexpr TickType_t kGimbalYawMaxAgeTicks = pdMS_TO_TICKS(20);
 constexpr float kFullTurnRad = 6.283185307179586f;
 }  // namespace
 
@@ -17,18 +16,13 @@ void ChassisYawState_Update(Classic_Data_t *data, bool yaw_angle_hold_enable) {
 
     data->States_Data.d_yaw_err = data->IMU_Data.delta_yaw;
     const Gimbal_ControlSnapshot_t &gimbal = data->Gimbal_Data;
-    if (!gimbal.yaw_received ||
-        xTaskGetTickCount() - gimbal.yaw_received_tick > kGimbalYawMaxAgeTicks) {
+    if (!gimbal.yaw_received) {
         return;
     }
 
-    /* 两侧惯性 yaw 均向左转为正。LQR 误差取当前减目标，
-     * 折回 [-pi, pi]，使跨越 ±180 度时仍沿最短方向跟随。 */
-    data->States_Data.yaw_err = remainderf(
-            data->IMU_Data.yaw - gimbal.yaw.yaw, kFullTurnRad);
-    /* 两侧 yaw 角速度采用相同正方向和 rad/s 单位。 */
-    data->States_Data.d_yaw_err =
-            data->IMU_Data.delta_yaw - gimbal.yaw.delta_yaw;
+    /* 云台回传角度为云台相对底盘、左转为正；LQR 误差为底盘减云台。 */
+    data->States_Data.yaw_err = remainderf(-gimbal.yaw.yaw, kFullTurnRad);
+    /* yaw 角速度目标为零，使用底盘自身角速度作为阻尼反馈。 */
 }
 #else
 namespace {
