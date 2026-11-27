@@ -265,6 +265,9 @@ void CaculateTask(void *pvParameters) {
 
     // uart_print("CaculateTask start\r\n");
     TickType_t xLastWakeTime = xTaskGetTickCount();
+    bool landing_was_airborne = false;
+    bool landing_soft_active = false;
+    TickType_t landing_soft_start = 0;
     uint32_t last_cal_tick = 0;  // 使用 htim5 微秒计数器跟踪真实 dt
     /* Calculate 只读取队列快照，不直接读取 ISR/解析任务正在写的
      * 成品数据。队列均为深度 1；本轮没有新快照时继续使用上一次完整副本。 */
@@ -354,6 +357,8 @@ void CaculateTask(void *pvParameters) {
                                  motor_snapshot_updated, motor_health.motor_feedback_fault,
                                  motor_health.hip_driver_fault, motor_snapshot);
         if (motor_health.motor_feedback_fault || ControlInputs_HaveTimeout()) {
+            landing_was_airborne = false;
+            landing_soft_active = false;
             lqr_length_qualified = false;
             if (motor_health.motor_feedback_fault) {
                 dm_motor_recovery_active = 1U;
@@ -495,6 +500,24 @@ void CaculateTask(void *pvParameters) {
 #else
         const bool airborne_control_active = false;
 #endif
+        /* 仅在有效检测门控下识别双离地到接地，避免失能误触发。 */
+#if GROUND_DETECTION_ENABLE && !LEG_CONTROL_TEST_MODE
+        if (!ground_detection_active) {
+            landing_was_airborne = false;
+            landing_soft_active = false;
+        } else if (airborne_control_active) {
+            landing_was_airborne = true;
+            landing_soft_active = false;
+        } else if (landing_was_airborne) {
+            landing_was_airborne = false;
+            landing_soft_active = true;
+            landing_soft_start = xTaskGetTickCount();
+        }
+        if (landing_soft_active &&
+            xTaskGetTickCount() - landing_soft_start >= pdMS_TO_TICKS(GROUND_LANDING_SOFT_TIME_MS)) {
+            landing_soft_active = false;
+        }
+#endif
 #else
         const bool airborne_control_active = false;
 #endif
@@ -566,7 +589,8 @@ void CaculateTask(void *pvParameters) {
                           airborne_control_active,
                           remote_snapshot.leg_length_channel,
                           override_leg_target, override_leg_target_m,
-                          swing_pid_enable, swing_target_rad);
+                          swing_pid_enable, swing_target_rad,
+                          landing_soft_active ? -GROUND_LANDING_SOFT_OFFSET_M : 0.0f);
 
         /* 以当前腿形的雅可比、F0 和重力补偿计算 Tp 可用范围，保证任一
          * 髋关节不因 Tp 而超过额定 20 Nm。 */

@@ -31,7 +31,7 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
                        bool stand_up, bool leg_pid_enabled, bool airborne,
                        int16_t leg_knob_channel, bool override_leg_target,
                        float override_leg_target_m, bool swing_pid_enable,
-                       float swing_target_rad);
+                       float swing_target_rad, float leg_target_offset_m);
 
 /* 获取本轮纯腿长 PID 输出（N）：不含弹簧、固定 +10 N、roll 等补偿。 */
 void LegControl_GetLengthPidForce(float *left_n, float *right_n);

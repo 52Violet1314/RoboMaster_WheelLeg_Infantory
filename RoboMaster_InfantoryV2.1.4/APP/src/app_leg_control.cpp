@@ -39,7 +39,7 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
                        bool stand_up, bool leg_pid_enabled, bool airborne,
                        int16_t leg_knob_channel, bool override_leg_target,
                        float override_leg_target_m, bool swing_pid_enable,
-                       float swing_target_rad) {
+                       float swing_target_rad, float leg_target_offset_m) {
     float spring_preload_f0_l = 0.0f;
     float spring_preload_f0_r = 0.0f;
 #if LEG_CONTROL_TEST_MODE
@@ -103,6 +103,11 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
         }
     }
     if (override_leg_target) leg_knob_target_m = override_leg_target_m;
+    leg_knob_target_m += leg_target_offset_m;
+    if (stand_up && !LEG_CONTROL_TEST_MODE) {
+        leg_knob_target_m = fminf(fmaxf(leg_knob_target_m, leg_knob_stand_min_m),
+                                  leg_knob_stand_max_m);
+    }
     pClassicData->Target_Data.Target_LegLong = leg_knob_target_m;
 
     const bool roll_stability_enabled =

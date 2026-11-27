@@ -10,6 +10,9 @@
 
 /* 双腿确认离地后的腿长目标。仅在起身工作角内允许离地状态接管。 */
 #define GROUND_DETECTION_LEG_TARGET_M  0.350f
+/* 接地后临时减小正常腿长目标，时间和长度可按实车调整。 */
+#define GROUND_LANDING_SOFT_OFFSET_M   0.050f
+#define GROUND_LANDING_SOFT_TIME_MS    30U
 
 #ifdef __cplusplus
 extern "C" {
