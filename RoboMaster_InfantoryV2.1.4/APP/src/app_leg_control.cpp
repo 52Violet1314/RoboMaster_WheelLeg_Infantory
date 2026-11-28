@@ -58,9 +58,8 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
      * SBUS 解包后的 Channel[5] 是 raw-1024；此处恢复原始 0~2047 值。
      * 实测旋钮最低端约 raw=240、最高端约 raw=1814：0~250 为低端死区。
      *
-     * 旋钮位置始终先按同一条 140~380 mm 标尺换算。进入起身状态后只将
-     * 140~150 mm、350~380 mm 两端的多余行程裁为 150/350 mm 死区，绝不把
-     * 整段旋钮重新映射到 150~350 mm。因而例如 250 mm 对应的旋钮位置，在
+     * 旋钮位置始终先按同一条 140~340 mm 标尺换算。进入起身状态后只将
+     * 140~150 mm 的行程裁为 150 mm 死区，不重新映射中段。因而例如 250 mm 对应的旋钮位置，在
      * 起身前后目标仍严格为 250 mm，不会发生目标突变。 */
     constexpr int32_t leg_knob_raw_min = 0;
     constexpr int32_t leg_knob_raw_max = 2047;
@@ -77,9 +76,9 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
         leg_knob_raw = leg_knob_raw_max;
     }
     constexpr float leg_knob_full_min_m = 0.140f;
-    constexpr float leg_knob_full_max_m = 0.380f;
+    constexpr float leg_knob_full_max_m = 0.340f;
     constexpr float leg_knob_stand_min_m = 0.150f;
-    constexpr float leg_knob_stand_max_m = 0.350f;
+    constexpr float leg_knob_stand_max_m = 0.340f;
     float leg_knob_full_target_m = leg_knob_full_min_m;
     if (leg_knob_raw <= leg_knob_low_deadband_raw) {
         leg_knob_full_target_m = leg_knob_full_min_m;
@@ -92,7 +91,7 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
                 (leg_knob_full_max_m - leg_knob_full_min_m) * leg_knob_ratio;
     }
     float leg_knob_target_m = leg_knob_full_target_m;
-    /* 起身前可用 140~380 mm；起身后将多余两端裁为 150/350 mm 死区。
+    /* 起身前可用 140~340 mm；起身后将 140~150 mm 裁为 150 mm 死区。
      * 二者均基于同一条旋钮标尺，不会因起身切换重映射中段目标。 */
     if (stand_up && !LEG_CONTROL_TEST_MODE) {
         /* 起身可用行程之外的旋钮位置直接视为端点死区。 */

@@ -577,7 +577,7 @@ void CaculateTask(void *pvParameters) {
         const float swing_target_rad = 0.0f;
 #else
         /* 离地是并行控制覆盖：不关闭 LQR 或任何补偿，只将腿长目标设为
-         * 0.350 m。该状态来自上一拍在起身工作角内完成确认的 Fn 结果。 */
+         * 0.340 m。该状态来自上一拍在起身工作角内完成确认的 Fn 结果。 */
         const bool override_leg_target =
                 airborne_control_active || step_cmd.override_leg_length;
         const float override_leg_target_m = airborne_control_active
