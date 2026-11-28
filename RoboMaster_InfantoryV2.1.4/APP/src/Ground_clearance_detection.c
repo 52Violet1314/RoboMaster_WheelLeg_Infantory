@@ -15,9 +15,9 @@
 #define GD_FN_FILTER_A          0.15f
 
 /* 离地/落地阈值（N）。先按“静态 Fn 的一半”预置，必须上板实测后改。 */
-#define GD_FN_OFF_THRESHOLD_N   40.0f
+#define GD_FN_OFF_THRESHOLD_N   45.0f
 /* 落地阈值独立设置。 */
-#define GD_FN_ON_THRESHOLD_N    35.0f
+#define GD_FN_ON_THRESHOLD_N    65.0f
 
 /* 连续确认拍数（1ms 一拍） */
 #define GD_CONFIRM_OFF_TICKS    10U
