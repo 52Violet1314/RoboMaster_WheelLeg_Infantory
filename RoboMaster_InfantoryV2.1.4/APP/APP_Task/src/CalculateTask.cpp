@@ -585,7 +585,7 @@ void CaculateTask(void *pvParameters) {
         const bool swing_pid_enable = step_cmd.swing_pid_enable;
         const float swing_target_rad = step_cmd.swing_target_rad;
 #endif
-        LegControl_Update(pClassicData, cal_dt, stand_up, leg_pid_enabled,
+        LegControl_Update(pClassicData, cal_dt, stand_up, leg_pid_enabled, lqr_enabled,
                           airborne_control_active,
                           remote_snapshot.leg_length_channel,
                           override_leg_target, override_leg_target_m,
@@ -688,8 +688,8 @@ void CaculateTask(void *pvParameters) {
                  * */
                 // Motor_Data_Print(pClassicData);          // 四髋电机角度/速度 + 左右轮速
                 // LEG_Data_Print(pClassicData);           // 腿长/腿角/腿速
-                // LegLengthPID_Data_Print(pClassicData);   // 腿长PID跟踪
-                IMU_Data_Print(pClassicData);               // 底盘 IMU 和云台 Yaw
+                 LegLengthPID_Data_Print(pClassicData);   // 腿长PID跟踪
+                // IMU_Data_Print(pClassicData);               // 底盘 IMU 和云台 Yaw
 #if GROUND_DETECTION_ENABLE || GROUND_DETECTION_OBSERVE_ENABLE
                 // GroundDetection_Data_Print(pClassicData, ground_detection_active); // 离地诊断
 #endif

@@ -36,7 +36,7 @@ void LegControl_Init(void) {
 }
 
 void LegControl_Update(Classic_Data_t *pClassicData, float dt,
-                       bool stand_up, bool leg_pid_enabled, bool airborne,
+                       bool stand_up, bool leg_pid_enabled, bool lqr_enabled, bool airborne,
                        int16_t leg_knob_channel, bool override_leg_target,
                        float override_leg_target_m, bool swing_pid_enable,
                        float swing_target_rad, float leg_target_offset_m) {
@@ -190,7 +190,7 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
     length_pid_force_l_n = leg_l_out;
     length_pid_force_r_n = leg_r_out;
     /* 双腿确认离地后暂停车重偏置，接地后恢复。 */
-    const bool body_weight_enabled = stand_up && !LEG_CONTROL_TEST_MODE &&
+    const bool body_weight_enabled = stand_up && lqr_enabled && !LEG_CONTROL_TEST_MODE &&
                                      !airborne;
     const float stand_offset_l = body_weight_enabled ? 54.55f : 0.0f;
     const float stand_offset_r = body_weight_enabled ? 54.55f : 0.0f;
