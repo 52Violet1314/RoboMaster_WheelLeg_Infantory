@@ -688,10 +688,10 @@ void CaculateTask(void *pvParameters) {
                  * */
                 // Motor_Data_Print(pClassicData);          // 四髋电机角度/速度 + 左右轮速
                 // LEG_Data_Print(pClassicData);           // 腿长/腿角/腿速
-                 LegLengthPID_Data_Print(pClassicData);   // 腿长PID跟踪
+                // LegLengthPID_Data_Print(pClassicData);   // 腿长PID跟踪
                 // IMU_Data_Print(pClassicData);               // 底盘 IMU 和云台 Yaw
 #if GROUND_DETECTION_ENABLE || GROUND_DETECTION_OBSERVE_ENABLE
-                // GroundDetection_Data_Print(pClassicData, ground_detection_active); // 离地诊断
+                 GroundDetection_Data_Print(pClassicData, ground_detection_active); // 离地诊断
 #endif
                 // State_Data_Print(pClassicData);          // LQR 全状态 + 左右轮端扭矩指令
                 // LQR_State_Data_Print(pClassicData);         // LQR 误差 + 轮速 + Fw（震荡定位）
