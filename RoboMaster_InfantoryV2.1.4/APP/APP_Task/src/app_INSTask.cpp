@@ -109,7 +109,7 @@ void app_INSTask(void *pvParameters) {
         
         float sqart = wx * wx + wy * wy;
 
-        imu_snapshot.data.accel_v = wz - GRAVITY;         /* 竖直运动加速度，正值向下 */
+        imu_snapshot.data.accel_v = GRAVITY - wz;         /* 竖直运动加速度，正值向下 */
         imu_snapshot.data.accel_x = wx;
         arm_sqrt_f32(sqart, &imu_snapshot.data.accel_h); /* 水平加速度幅值 */
     }
