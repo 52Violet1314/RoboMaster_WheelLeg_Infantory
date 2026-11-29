@@ -3,11 +3,11 @@
 
 #include <stdbool.h>
 
-/* 起身与台阶触发共用的腿角判定参数。theta 单位为 rad，均取绝对值。 */
+/* 地面系腿角参数，theta 单位为 rad。 */
 #define STAND_UP_ENTER_ANGLE_ABS_RAD       0.40f
 #define STAND_UP_EXIT_ANGLE_ABS_RAD        1.20f
 #define STAND_UP_EXIT_CONFIRM_TIME_S       1.00f
-#define STEP_CLIMB_DETECT_ANGLE_ABS_RAD    0.35f
+#define STEP_CLIMB_DETECT_REAR_ANGLE_RAD  (-0.5235988f)
 
 typedef enum {
     STAND_STATE_UP,

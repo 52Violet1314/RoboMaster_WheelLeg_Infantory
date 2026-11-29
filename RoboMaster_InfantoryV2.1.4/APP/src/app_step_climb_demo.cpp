@@ -26,8 +26,8 @@ StepClimbCommand_t StepClimb_Update(float dt, bool ch6, bool enabled, bool lqr_s
     }
     if (s_state == STEP_CLIMB_ARMED) {
         const bool angle_detected =
-                fabsf(theta_l) >= STEP_CLIMB_DETECT_ANGLE_ABS_RAD &&
-                fabsf(theta_r) >= STEP_CLIMB_DETECT_ANGLE_ABS_RAD;
+                theta_l <= STEP_CLIMB_DETECT_REAR_ANGLE_RAD &&
+                theta_r <= STEP_CLIMB_DETECT_REAR_ANGLE_RAD;
         if (enabled && stand_up && angle_detected) {
             s_detect_time_s += dt;
             if (s_detect_time_s >= STEP_CLIMB_DETECT_CONFIRM_S) {
