@@ -6,6 +6,9 @@
 
 /* 台阶状态机编译开关；CH6 仍是运行时使能。 */
 #define STEP_CLIMB_CONTROL_ENABLE              0
+/* 台架摆腿 PID 测试：CH6 开启时，CH3 摇杆控制地面系目标角。 */
+#define STEP_CLIMB_SWING_TEST_ENABLE           1
+#define STEP_CLIMB_SWING_TEST_MAX_ANGLE_RAD    1.7453293f
 
 /* CH6（Channel[6]）模式开关；保持 CH7=LQR、CH9=总使能由操作手控制。 */
 #define STEP_CLIMB_SWITCH_THRESHOLD             100

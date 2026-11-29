@@ -209,12 +209,14 @@ static void VMC_ConvertLegFeedbackToWorldState(Classic_Data_t *data,
                                                 float cal_dt) {
     /* phi0 是车身系“后摆正”。合成为地面系后 theta_L/R 为“前摆正、
      * 后摆负”，进入 LQR 时再由调用处按 current - reference 构造误差。 */
-    data->States_Data.theta_L =
-            +1.5708f - data->Leg_Data.phi_0_L - data->IMU_Data.pitch;
+    /* 地面系角度统一归一化，避免 phi0 跨越 atan2 边界时在后摆处跳变。 */
+    constexpr float kTwoPi = 6.283185307179586f;
+    data->States_Data.theta_L = remainderf(
+            1.5708f - data->Leg_Data.phi_0_L - data->IMU_Data.pitch, kTwoPi);
     data->States_Data.d_theta_L = -data->Leg_Data.delta_phi_0_L -
                                   data->IMU_Data.delta_pitch;
-    data->States_Data.theta_R =
-            +1.5708f - data->Leg_Data.phi_0_R - data->IMU_Data.pitch;
+    data->States_Data.theta_R = remainderf(
+            1.5708f - data->Leg_Data.phi_0_R - data->IMU_Data.pitch, kTwoPi);
     data->States_Data.d_theta_R = -data->Leg_Data.delta_phi_0_R -
                                   data->IMU_Data.delta_pitch;
     data->States_Data.theta = data->IMU_Data.pitch;
@@ -447,7 +449,17 @@ void CaculateTask(void *pvParameters) {
             pClassicData->Leg_Data.L0_R < kLqrEnableMaxLegLengthM) {
             lqr_length_qualified = true;
         }
-#if STEP_CLIMB_CONTROL_ENABLE
+#if STEP_CLIMB_SWING_TEST_ENABLE
+        StepClimbCommand_t step_cmd = {};
+        step_cmd.allow_lqr = true;
+        if (remote_snapshot.step_climb_enable && total_enable) {
+            const float stick = fminf(fmaxf(remote_snapshot.target_y_vel / 4.0f, -1.0f), 1.0f);
+            step_cmd.force_not_up = true;
+            step_cmd.swing_pid_enable = true;
+            step_cmd.allow_lqr = false;
+            step_cmd.swing_target_rad = stick * STEP_CLIMB_SWING_TEST_MAX_ANGLE_RAD;
+        }
+#elif STEP_CLIMB_CONTROL_ENABLE
         const bool step_detection_enabled = (remote_snapshot.step_climb_enable != 0U);
         const StepClimbCommand_t step_cmd = StepClimb_Update(
                 cal_dt, step_detection_enabled, total_enable, lqr_switch_enabled,
@@ -587,7 +599,13 @@ void CaculateTask(void *pvParameters) {
                           airborne_control_active,
                           remote_snapshot.leg_length_channel,
                           override_leg_target, override_leg_target_m,
-                          swing_pid_enable, swing_target_rad,
+                          swing_pid_enable,
+#if STEP_CLIMB_SWING_TEST_ENABLE
+                          false,
+#else
+                          true,
+#endif
+                          swing_target_rad,
                           landing_soft_active ? -GROUND_LANDING_SOFT_OFFSET_M : 0.0f);
 
         /* 以当前腿形的雅可比、F0 和重力补偿计算 Tp 可用范围，保证任一
@@ -682,9 +700,18 @@ void CaculateTask(void *pvParameters) {
                 // LegLengthPID_Data_Print(pClassicData);   // 腿长PID跟踪
                 // IMU_Data_Print(pClassicData);               // 底盘 IMU 和云台 Yaw
 #if GROUND_DETECTION_ENABLE || GROUND_DETECTION_OBSERVE_ENABLE
-                 GroundDetection_Data_Print(pClassicData, ground_detection_active); // 离地诊断
+                // GroundDetection_Data_Print(pClassicData, ground_detection_active); // 离地诊断
 #endif
-                // State_Data_Print(pClassicData);          // LQR 全状态 + 左右轮端扭矩指令
+#if STEP_CLIMB_SWING_TEST_ENABLE
+                if (step_cmd.swing_pid_enable) {
+                    const int target_mdeg = (int)lroundf(swing_target_rad * (180000.0f / 3.14159265358979323846f));
+                    const int actual_mdeg = (int)lroundf(pClassicData->States_Data.theta_L * (180000.0f / 3.14159265358979323846f));
+                    uart_print("%c%d.%03d,%c%d.%03d\r\n",
+                               target_mdeg < 0 ? '-' : ' ', abs(target_mdeg) / 1000, abs(target_mdeg) % 1000,
+                               actual_mdeg < 0 ? '-' : ' ', abs(actual_mdeg) / 1000, abs(actual_mdeg) % 1000);
+                } else
+#endif
+                State_Data_Print(pClassicData);          // LQR 全状态 + 左右轮端扭矩指令
                 // LQR_State_Data_Print(pClassicData);         // LQR 误差 + 轮速 + Fw（震荡定位）
                 // Kalman_Data_Print(pClassicData, cal_dt);  // KF 输入/输出 + K 实际纵向两列
                 xLastPrintTick = xNow;
