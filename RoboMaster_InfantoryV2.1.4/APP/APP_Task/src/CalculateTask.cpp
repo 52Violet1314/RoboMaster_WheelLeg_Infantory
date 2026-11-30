@@ -560,7 +560,7 @@ void CaculateTask(void *pvParameters) {
         }
         /* LQR 自己负责不经 VMC 的轮端虚拟力 Fw 限幅。 */
         LQR_LimitWheelForces(pClassicData);
-        /* 总使能且已起身后叠加双腿重力补偿；起身前不叠加。
+        /* 总使能且已起身，或台阶摆腿/收腿及台架摆腿时叠加腿重力补偿。
          * 总使能关闭时 ControlTask 向全部电机发送零力矩。 */
         float gravity_tp_l = 0.0f;
         float gravity_tp_r = 0.0f;
@@ -571,7 +571,7 @@ void CaculateTask(void *pvParameters) {
                                             pClassicData->States_Data.theta_R);
         }
 #else
-        if (leg_pid_enabled && stand_up) {
+        if (leg_pid_enabled && (stand_up || step_cmd.swing_pid_enable)) {
             gravity_tp_l = LegGravity_GetTp(pClassicData->Leg_Data.L0_L,
                                             pClassicData->States_Data.theta_L);
             gravity_tp_r = LegGravity_GetTp(pClassicData->Leg_Data.L0_R,
