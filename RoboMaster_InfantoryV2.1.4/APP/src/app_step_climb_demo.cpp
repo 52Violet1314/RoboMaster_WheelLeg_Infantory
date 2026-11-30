@@ -46,9 +46,9 @@ StepClimbCommand_t StepClimb_Update(float dt, bool ch6, bool enabled, bool lqr_s
         cmd.allow_lqr = false;
         cmd.swing_target_rad = STEP_CLIMB_TARGET_REAR_ANGLE_RAD;
         const bool angle_ok =
-                fabsf(theta_l - cmd.swing_target_rad) <=
+                fabsf(remainderf(theta_l - cmd.swing_target_rad, 6.283185307179586f)) <=
                         STEP_CLIMB_ANGLE_TOLERANCE_RAD &&
-                fabsf(theta_r - cmd.swing_target_rad) <=
+                fabsf(remainderf(theta_r - cmd.swing_target_rad, 6.283185307179586f)) <=
                         STEP_CLIMB_ANGLE_TOLERANCE_RAD;
         if (angle_ok) {
             s_state = STEP_CLIMB_RETRACT;

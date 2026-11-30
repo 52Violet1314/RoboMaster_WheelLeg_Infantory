@@ -201,12 +201,12 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
             + stand_offset_r
             - roll_output.support_force_delta_n;
     if (!LEG_CONTROL_TEST_MODE && swing_pid_enable && leg_pid_enabled) {
-        const float tp_l = PID_Max_Float_Dt(&leg_swing_pid_l, swing_target_rad,
+        const float tp_l = PID_Angle_Float_Dt(&leg_swing_pid_l, swing_target_rad,
                 pClassicData->States_Data.theta_L, LEG_SWING_PID_OUTPUT_LIMIT_NM,
                 LEG_SWING_PID_OUTPUT_LIMIT_NM, dt);
         pClassicData->Contronller_Data.Tp_L += LEG_SWING_PID_OUTPUT_SIGN * tp_l;
         if (swing_right_enable) {
-            const float tp_r = PID_Max_Float_Dt(&leg_swing_pid_r, swing_target_rad,
+            const float tp_r = PID_Angle_Float_Dt(&leg_swing_pid_r, swing_target_rad,
                     pClassicData->States_Data.theta_R, LEG_SWING_PID_OUTPUT_LIMIT_NM,
                     LEG_SWING_PID_OUTPUT_LIMIT_NM, dt);
             pClassicData->Contronller_Data.Tp_R += LEG_SWING_PID_OUTPUT_SIGN * tp_r;

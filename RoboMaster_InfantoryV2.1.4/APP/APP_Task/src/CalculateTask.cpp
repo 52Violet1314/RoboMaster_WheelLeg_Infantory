@@ -599,7 +599,13 @@ void CaculateTask(void *pvParameters) {
                           airborne_control_active,
                           remote_snapshot.leg_length_channel,
                           override_leg_target, override_leg_target_m,
-                          swing_pid_enable,
+                          swing_pid_enable && !(
+#if STEP_CLIMB_SWING_TEST_ENABLE
+                                  step_cmd.swing_pid_enable
+#else
+                                  false
+#endif
+                          ),
 #if STEP_CLIMB_SWING_TEST_ENABLE
                           false,
 #else
@@ -625,6 +631,10 @@ void CaculateTask(void *pvParameters) {
 
         /* VMC 后只限髋关节实际扭矩；轮力 Fw 不属于 VMC。 */
         VMC_LimitJointTorques(pClassicData);
+#if STEP_CLIMB_SWING_TEST_ENABLE
+        /* 台架观察角度期间，六台底盘电机均只发送零扭矩。 */
+        if (step_cmd.swing_pid_enable) ChassisControl_ClearOutputs(pClassicData);
+#endif
 #if LEG_CONTROL_TEST_MODE
         pClassicData->Contronller_Data.T1_L = 0.0f;
         pClassicData->Contronller_Data.T2_L = 0.0f;

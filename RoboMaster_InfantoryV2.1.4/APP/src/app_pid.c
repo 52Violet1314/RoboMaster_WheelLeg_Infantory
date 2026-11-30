@@ -47,6 +47,15 @@ float PID_Max_Float_Dt(Float_PID_Typedef *PID, float Target, float Current,
                                    (error - PID->Last_Error) / dt);
 }
 
+float PID_Angle_Float_Dt(Float_PID_Typedef *PID, float Target, float Current,
+                         float Iout_Max, float Res_Max, float dt) {
+  const float two_pi = 6.283185307179586f;
+  const float error = remainderf(Target - Current, two_pi);
+  const float error_change = remainderf(error - PID->Last_Error, two_pi);
+  return PID_UpdateWithDerivative(PID, error, Iout_Max, Res_Max, dt,
+                                  error_change / dt);
+}
+
 float PID_Max_Float_Measurement_Dt(Float_PID_Typedef *PID, float Target, float Current,
                                    float Iout_Max, float Res_Max, float dt,
                                    float measurement_rate) {
