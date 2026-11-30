@@ -18,9 +18,10 @@
 #define LEG_LENGTH_PID_DEADBAND_M           0.0001f
 #define LEG_LENGTH_PID_I_OUTPUT_LIMIT_N     20.0f
 #define LEG_LENGTH_PID_OUTPUT_LIMIT_N      100.0f
-#define LEG_SWING_PID_KP                    15.0f
-#define LEG_SWING_PID_KI                    8.0f
-#define LEG_SWING_PID_KD                    3.0f
+#define LEG_SWING_PID_KP                    50.0f
+#define LEG_SWING_PID_KI                    20.0f
+#define LEG_SWING_PID_KD                    8.0f
+#define LEG_SWING_PID_I_OUTPUT_LIMIT_NM     1.0f
 #define LEG_SWING_PID_OUTPUT_LIMIT_NM       4.0f
 /* 地面系 theta 与 VMC phi0 方向相反，摆腿 PID 力矩需反向映射。 */
 #define LEG_SWING_PID_OUTPUT_SIGN          -1.0f
@@ -32,6 +33,7 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
                        bool stand_up, bool leg_pid_enabled, bool lqr_enabled, bool airborne,
                        int16_t leg_knob_channel, bool override_leg_target,
                        float override_leg_target_m, bool swing_pid_enable, bool swing_right_enable,
+                       bool swing_joint_capacity_limit,
                        float swing_target_rad, float leg_target_offset_m);
 
 /* 获取本轮纯腿长 PID 输出（N）：不含弹簧、固定 +10 N、roll 等补偿。 */

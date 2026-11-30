@@ -605,6 +605,7 @@ void CaculateTask(void *pvParameters) {
 #else
                           true,
 #endif
+                          step_cmd.swing_pid_enable,
                           swing_target_rad,
                           landing_soft_active ? -GROUND_LANDING_SOFT_OFFSET_M : 0.0f);
 

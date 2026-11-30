@@ -39,6 +39,7 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
                        bool stand_up, bool leg_pid_enabled, bool lqr_enabled, bool airborne,
                        int16_t leg_knob_channel, bool override_leg_target,
                        float override_leg_target_m, bool swing_pid_enable, bool swing_right_enable,
+                       bool swing_joint_capacity_limit,
                        float swing_target_rad, float leg_target_offset_m) {
     float spring_preload_f0_l = 0.0f;
     float spring_preload_f0_r = 0.0f;
@@ -201,14 +202,16 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
             + stand_offset_r
             - roll_output.support_force_delta_n;
     if (!LEG_CONTROL_TEST_MODE && swing_pid_enable && leg_pid_enabled) {
+        const float swing_output_limit = swing_joint_capacity_limit
+                ? INFINITY : LEG_SWING_PID_OUTPUT_LIMIT_NM;
         const float tp_l = PID_Angle_Float_Dt(&leg_swing_pid_l, swing_target_rad,
-                pClassicData->States_Data.theta_L, LEG_SWING_PID_OUTPUT_LIMIT_NM,
-                LEG_SWING_PID_OUTPUT_LIMIT_NM, dt);
+                pClassicData->States_Data.theta_L, LEG_SWING_PID_I_OUTPUT_LIMIT_NM,
+                swing_output_limit, dt);
         pClassicData->Contronller_Data.Tp_L += LEG_SWING_PID_OUTPUT_SIGN * tp_l;
         if (swing_right_enable) {
             const float tp_r = PID_Angle_Float_Dt(&leg_swing_pid_r, swing_target_rad,
-                    pClassicData->States_Data.theta_R, LEG_SWING_PID_OUTPUT_LIMIT_NM,
-                    LEG_SWING_PID_OUTPUT_LIMIT_NM, dt);
+                    pClassicData->States_Data.theta_R, LEG_SWING_PID_I_OUTPUT_LIMIT_NM,
+                    swing_output_limit, dt);
             pClassicData->Contronller_Data.Tp_R += LEG_SWING_PID_OUTPUT_SIGN * tp_r;
         } else {
             leg_swing_pid_r.Err_Int = 0.0f;
