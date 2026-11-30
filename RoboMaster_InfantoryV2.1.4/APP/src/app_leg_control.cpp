@@ -192,8 +192,8 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
     /* 双腿确认离地后暂停车重偏置，接地后恢复。 */
     const bool body_weight_enabled = stand_up && lqr_enabled && !LEG_CONTROL_TEST_MODE &&
                                      !airborne;
-    const float stand_offset_l = body_weight_enabled ? 54.55f : 0.0f;
-    const float stand_offset_r = body_weight_enabled ? 54.55f : 0.0f;
+    const float stand_offset_l = body_weight_enabled ? 80.0f : 0.0f;
+    const float stand_offset_r = body_weight_enabled ? 80.0f : 0.0f;
     pClassicData->Contronller_Data.F0_L = leg_l_out + spring_preload_f0_l
             + stand_offset_l
             + roll_output.support_force_delta_n;
