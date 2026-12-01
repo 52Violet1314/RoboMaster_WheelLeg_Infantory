@@ -9,15 +9,16 @@
 /* 测试模式复用台阶触发和后摆，完成后保持后摆，不收腿。 */
 #define STEP_CLIMB_SWING_TEST_ENABLE           0
 /* CH6 台架测试：左摇杆左右控制左腿腿长，右腿和轮毂零扭矩。 */
-#define STEP_CLIMB_LEFT_LENGTH_TEST_ENABLE     1
+#define STEP_CLIMB_LEFT_LENGTH_TEST_ENABLE     0
 
 /* CH6（Channel[6]）模式开关；保持 CH7=LQR、CH9=总使能由操作手控制。 */
 #define STEP_CLIMB_SWITCH_THRESHOLD             100
 #define STEP_CLIMB_DETECT_CONFIRM_S            0.020f
 #define STEP_CLIMB_TARGET_LENGTH_M             0.140f
 #define STEP_CLIMB_TARGET_REAR_ANGLE_RAD      -1.04719755f
-#define STEP_CLIMB_LENGTH_TOLERANCE_M          0.005f
+#define STEP_CLIMB_LENGTH_TOLERANCE_M          0.008f
 #define STEP_CLIMB_ANGLE_TOLERANCE_RAD         0.08726646f
+#define STEP_CLIMB_ARRIVAL_CONFIRM_S           0.010f
 #define STEP_CLIMB_ACTION_TIMEOUT_S            3.0f
 #define STEP_CLIMB_RELEASE_ANGLE_RAD           0.34906585f
 #define STEP_CLIMB_RELEASE_CONFIRM_S           0.010f
@@ -40,6 +41,7 @@ void StepClimb_Init(void);
 StepClimbCommand_t StepClimb_Update(float dt, bool ch6_enable, bool total_enable,
                                     bool lqr_switch_enable, bool stand_up,
                                     float l0_l, float l0_r, float theta_l, float theta_r,
+                                    float current_leg_target_m,
                                     bool swing_test_only);
 StepClimbState_t StepClimb_GetState(void);
 

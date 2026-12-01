@@ -464,6 +464,7 @@ void CaculateTask(void *pvParameters) {
                 StandState_IsUp(),
                 pClassicData->Leg_Data.L0_L, pClassicData->Leg_Data.L0_R,
                 pClassicData->States_Data.theta_L, pClassicData->States_Data.theta_R,
+                pClassicData->Target_Data.Target_LegLong,
                 STEP_CLIMB_SWING_TEST_ENABLE != 0);
 #else
         StepClimbCommand_t step_cmd = {};
