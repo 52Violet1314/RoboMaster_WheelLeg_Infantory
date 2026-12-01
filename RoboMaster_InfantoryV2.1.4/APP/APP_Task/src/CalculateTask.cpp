@@ -205,6 +205,21 @@ static void ChassisControl_ClearOutputs(Classic_Data_t *data) {
     data->Contronller_Data.Feeder_Speed_Command_Rad_S = 0.0f;
 }
 
+/* FireWater: 状态、腿长(mm)、目标(mm)、LQR、许可、故障和轮端力矩(mN·m)。 */
+static void StepClimb_Data_Print(const Classic_Data_t *data, bool lqr_enabled,
+                                 bool lqr_qualified, bool motor_fault) {
+    uart_print("%u,%d,%d,%d,%u,%u,%u,%u,%u,%d,%d\r\n",
+               (unsigned)StepClimb_GetState(),
+               (int)lroundf(data->Leg_Data.L0_L * 1000.0f),
+               (int)lroundf(data->Leg_Data.L0_R * 1000.0f),
+               (int)lroundf(data->Target_Data.Target_LegLong * 1000.0f),
+               (unsigned)lqr_enabled, (unsigned)lqr_qualified,
+               (unsigned)motor_fault, (unsigned)imu_data_timeout_flag,
+               (unsigned)remote_data_timeout_flag,
+               (int)lroundf(data->Contronller_Data.Fw_L * 1000.0f),
+               (int)lroundf(data->Contronller_Data.Fw_R * 1000.0f));
+}
+
 static void VMC_ConvertLegFeedbackToWorldState(Classic_Data_t *data,
                                                 float cal_dt) {
     /* phi0 是车身系“后摆正”。合成为地面系后 theta_L/R 为“前摆正、
@@ -353,9 +368,12 @@ void CaculateTask(void *pvParameters) {
          * 仍会清零，IMU、遥控以及遥控总使能的保护不变。 */
         const MotorFeedbackHealth_t motor_health =
                 MotorFeedback_EvaluateHealth(motor_snapshot);
-        ControlHealth_Data_Print(imu_snapshot_updated, remote_snapshot_updated,
-                                 motor_snapshot_updated, motor_health.motor_feedback_fault,
-                                 motor_health.hip_driver_fault, motor_snapshot);
+        // ControlHealth_Data_Print(imu_snapshot_updated, remote_snapshot_updated,
+        //                          motor_snapshot_updated, motor_health.motor_feedback_fault,
+        //                          motor_health.hip_driver_fault, motor_snapshot);
+        (void)imu_snapshot_updated;
+        (void)remote_snapshot_updated;
+        (void)motor_snapshot_updated;
         if (motor_health.motor_feedback_fault || ControlInputs_HaveTimeout()) {
             landing_was_airborne = false;
             landing_soft_active = false;
@@ -382,6 +400,12 @@ void CaculateTask(void *pvParameters) {
             }
             shaped_target_x_vel = 0.0f;
             ChassisControl_ClearOutputs(pClassicData);
+            static TickType_t last_fault_print_tick = 0;
+            const TickType_t fault_now = xTaskGetTickCount();
+            if (fault_now - last_fault_print_tick >= pdMS_TO_TICKS(100)) {
+                StepClimb_Data_Print(pClassicData, false, false, motor_health.motor_feedback_fault);
+                last_fault_print_tick = fault_now;
+            }
             xEventGroupSetBits(ControlEventGroup, Calculate_OK_BIT);
             vTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(1));
             continue;
@@ -730,7 +754,8 @@ void CaculateTask(void *pvParameters) {
                                actual_mdeg < 0 ? '-' : ' ', abs(actual_mdeg) / 1000, abs(actual_mdeg) % 1000);
                 } else
 #endif
-                State_Data_Print(pClassicData);          // LQR 全状态 + 左右轮端扭矩指令
+                StepClimb_Data_Print(pClassicData, lqr_enabled, lqr_length_qualified,
+                                     motor_health.motor_feedback_fault);
                 // LQR_State_Data_Print(pClassicData);         // LQR 误差 + 轮速 + Fw（震荡定位）
                 // Kalman_Data_Print(pClassicData, cal_dt);  // KF 输入/输出 + K 实际纵向两列
                 xLastPrintTick = xNow;

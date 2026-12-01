@@ -88,10 +88,8 @@ StepClimbCommand_t StepClimb_Update(float dt, bool ch6, bool enabled, bool lqr_s
         cmd.leg_length_target_m = STEP_CLIMB_TARGET_LENGTH_M;
         cmd.swing_target_rad = STEP_CLIMB_TARGET_REAR_ANGLE_RAD;
         const bool length_ok =
-                fabsf(l0_l - cmd.leg_length_target_m) <=
-                        STEP_CLIMB_LENGTH_TOLERANCE_M &&
-                fabsf(l0_r - cmd.leg_length_target_m) <=
-                        STEP_CLIMB_LENGTH_TOLERANCE_M;
+                l0_l >= STEP_CLIMB_LENGTH_MIN_M && l0_l <= STEP_CLIMB_LENGTH_MAX_M &&
+                l0_r >= STEP_CLIMB_LENGTH_MIN_M && l0_r <= STEP_CLIMB_LENGTH_MAX_M;
         s_arrival_time_s = length_ok ? s_arrival_time_s + dt : 0.0f;
         if (s_arrival_time_s >= STEP_CLIMB_ARRIVAL_CONFIRM_S) {
             s_state = no_lqr_test ? STEP_CLIMB_TEST_COMPLETE : STEP_CLIMB_RECOVER;

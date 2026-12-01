@@ -18,7 +18,8 @@
 #define STEP_CLIMB_DETECT_CONFIRM_S            0.020f
 #define STEP_CLIMB_TARGET_LENGTH_M             0.140f
 #define STEP_CLIMB_TARGET_REAR_ANGLE_RAD      -1.04719755f
-#define STEP_CLIMB_LENGTH_TOLERANCE_M          0.012f
+#define STEP_CLIMB_LENGTH_MIN_M                0.128f
+#define STEP_CLIMB_LENGTH_MAX_M                0.170f
 #define STEP_CLIMB_ANGLE_TOLERANCE_RAD         0.08726646f
 #define STEP_CLIMB_ARRIVAL_CONFIRM_S           0.010f
 #define STEP_CLIMB_ACTION_TIMEOUT_S            3.0f
