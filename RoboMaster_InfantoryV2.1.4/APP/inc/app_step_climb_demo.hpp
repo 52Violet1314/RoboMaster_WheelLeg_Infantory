@@ -11,14 +11,14 @@
 /* CH6 台架测试：左摇杆左右控制左腿腿长，右腿和轮毂零扭矩。 */
 #define STEP_CLIMB_LEFT_LENGTH_TEST_ENABLE     0
 /* 测试完整后摆和收腿；完成后禁止 LQR，腿长交还旋钮。 */
-#define STEP_CLIMB_NO_LQR_TEST_ENABLE          1
+#define STEP_CLIMB_NO_LQR_TEST_ENABLE          0
 
 /* CH6（Channel[6]）模式开关；保持 CH7=LQR、CH9=总使能由操作手控制。 */
 #define STEP_CLIMB_SWITCH_THRESHOLD             100
 #define STEP_CLIMB_DETECT_CONFIRM_S            0.020f
 #define STEP_CLIMB_TARGET_LENGTH_M             0.140f
 #define STEP_CLIMB_TARGET_REAR_ANGLE_RAD      -1.04719755f
-#define STEP_CLIMB_LENGTH_TOLERANCE_M          0.008f
+#define STEP_CLIMB_LENGTH_TOLERANCE_M          0.012f
 #define STEP_CLIMB_ANGLE_TOLERANCE_RAD         0.08726646f
 #define STEP_CLIMB_ARRIVAL_CONFIRM_S           0.010f
 #define STEP_CLIMB_ACTION_TIMEOUT_S            3.0f
