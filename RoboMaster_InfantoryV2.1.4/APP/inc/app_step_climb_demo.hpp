@@ -8,6 +8,8 @@
 #define STEP_CLIMB_CONTROL_ENABLE              1
 /* 测试模式复用台阶触发和后摆，完成后保持后摆，不收腿。 */
 #define STEP_CLIMB_SWING_TEST_ENABLE           0
+/* CH6 台架测试：左摇杆左右控制左腿腿长，右腿和轮毂零扭矩。 */
+#define STEP_CLIMB_LEFT_LENGTH_TEST_ENABLE     1
 
 /* CH6（Channel[6]）模式开关；保持 CH7=LQR、CH9=总使能由操作手控制。 */
 #define STEP_CLIMB_SWITCH_THRESHOLD             100

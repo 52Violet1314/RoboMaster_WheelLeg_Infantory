@@ -449,7 +449,14 @@ void CaculateTask(void *pvParameters) {
             pClassicData->Leg_Data.L0_R < kLqrEnableMaxLegLengthM) {
             lqr_length_qualified = true;
         }
-#if STEP_CLIMB_SWING_TEST_ENABLE || STEP_CLIMB_CONTROL_ENABLE
+#if STEP_CLIMB_LEFT_LENGTH_TEST_ENABLE
+        const bool left_length_test_active = remote_snapshot.step_climb_enable && total_enable;
+        const float left_length_test_target = 0.340f - 0.200f *
+                fminf(fmaxf(remote_snapshot.target_y_vel / 4.0f, 0.0f), 1.0f);
+        StepClimbCommand_t step_cmd = {};
+        step_cmd.allow_lqr = !left_length_test_active;
+        step_cmd.force_not_up = left_length_test_active;
+#elif STEP_CLIMB_SWING_TEST_ENABLE || STEP_CLIMB_CONTROL_ENABLE
         const bool step_detection_enabled = (remote_snapshot.step_climb_enable != 0U);
         const StepClimbCommand_t step_cmd = StepClimb_Update(
                 cal_dt, step_detection_enabled, total_enable,
@@ -591,6 +598,11 @@ void CaculateTask(void *pvParameters) {
                           airborne_control_active,
                           remote_snapshot.leg_length_channel,
                           override_leg_target, override_leg_target_m, step_cmd.override_leg_length,
+#if STEP_CLIMB_LEFT_LENGTH_TEST_ENABLE
+                          left_length_test_active, left_length_test_target,
+#else
+                          false, 0.0f,
+#endif
                           swing_pid_enable,
                           true,
                           step_cmd.swing_pid_enable,
@@ -614,6 +626,14 @@ void CaculateTask(void *pvParameters) {
 
         /* VMC 后只限髋关节实际扭矩；轮力 Fw 不属于 VMC。 */
         VMC_LimitJointTorques(pClassicData);
+#if STEP_CLIMB_LEFT_LENGTH_TEST_ENABLE
+        if (left_length_test_active) {
+            pClassicData->Contronller_Data.T1_R = 0.0f;
+            pClassicData->Contronller_Data.T2_R = 0.0f;
+            pClassicData->Contronller_Data.Fw_L = 0.0f;
+            pClassicData->Contronller_Data.Fw_R = 0.0f;
+        }
+#endif
 #if LEG_CONTROL_TEST_MODE
         pClassicData->Contronller_Data.T1_L = 0.0f;
         pClassicData->Contronller_Data.T2_L = 0.0f;
@@ -691,7 +711,13 @@ void CaculateTask(void *pvParameters) {
 #if GROUND_DETECTION_ENABLE || GROUND_DETECTION_OBSERVE_ENABLE
                 // GroundDetection_Data_Print(pClassicData, ground_detection_active); // 离地诊断
 #endif
-#if STEP_CLIMB_SWING_TEST_ENABLE
+#if STEP_CLIMB_LEFT_LENGTH_TEST_ENABLE
+                if (left_length_test_active) {
+                    const int target_mm = (int)lroundf(left_length_test_target * 1000.0f);
+                    const int actual_mm = (int)lroundf(pClassicData->Leg_Data.L0_L * 1000.0f);
+                    uart_print("%d,%d\r\n", target_mm, actual_mm);
+                } else
+#elif STEP_CLIMB_SWING_TEST_ENABLE
                 if (step_cmd.swing_pid_enable) {
                     const int target_mdeg = (int)lroundf(swing_target_rad * (180000.0f / 3.14159265358979323846f));
                     const int actual_mdeg = (int)lroundf(pClassicData->States_Data.theta_L * (180000.0f / 3.14159265358979323846f));
