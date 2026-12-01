@@ -19,7 +19,7 @@
 #define STEP_LEG_LENGTH_PID_KI             450.0f
 #define STEP_LEG_LENGTH_PID_KD              75.0f
 #define LEG_LENGTH_PID_DEADBAND_M           0.0001f
-#define LEG_LENGTH_PID_I_OUTPUT_LIMIT_N     20.0f
+#define LEG_LENGTH_PID_I_OUTPUT_LIMIT_N      5.0f
 #define LEG_SWING_PID_KP                    20.0f
 #define LEG_SWING_PID_KI                    10.0f
 #define LEG_SWING_PID_KD                    2.0f
