@@ -10,6 +10,8 @@
 #define STEP_CLIMB_SWING_TEST_ENABLE           0
 /* CH6 台架测试：左摇杆左右控制左腿腿长，右腿和轮毂零扭矩。 */
 #define STEP_CLIMB_LEFT_LENGTH_TEST_ENABLE     0
+/* 测试完整后摆和收腿；完成后禁止 LQR，腿长交还旋钮。 */
+#define STEP_CLIMB_NO_LQR_TEST_ENABLE          1
 
 /* CH6（Channel[6]）模式开关；保持 CH7=LQR、CH9=总使能由操作手控制。 */
 #define STEP_CLIMB_SWITCH_THRESHOLD             100
@@ -25,7 +27,7 @@
 
 typedef enum { STEP_CLIMB_IDLE, STEP_CLIMB_ARMED, STEP_CLIMB_SWING_REAR,
                STEP_CLIMB_TEST_HOLD,
-               STEP_CLIMB_RETRACT, STEP_CLIMB_RECOVER,
+               STEP_CLIMB_RETRACT, STEP_CLIMB_RECOVER, STEP_CLIMB_TEST_COMPLETE,
                STEP_CLIMB_FAULT_HOLD } StepClimbState_t;
 
 typedef struct {
@@ -42,7 +44,7 @@ StepClimbCommand_t StepClimb_Update(float dt, bool ch6_enable, bool total_enable
                                     bool lqr_switch_enable, bool stand_up,
                                     float l0_l, float l0_r, float theta_l, float theta_r,
                                     float current_leg_target_m,
-                                    bool swing_test_only);
+                                    bool swing_test_only, bool no_lqr_test);
 StepClimbState_t StepClimb_GetState(void);
 
 #endif

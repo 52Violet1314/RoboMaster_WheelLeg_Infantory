@@ -465,7 +465,8 @@ void CaculateTask(void *pvParameters) {
                 pClassicData->Leg_Data.L0_L, pClassicData->Leg_Data.L0_R,
                 pClassicData->States_Data.theta_L, pClassicData->States_Data.theta_R,
                 pClassicData->Target_Data.Target_LegLong,
-                STEP_CLIMB_SWING_TEST_ENABLE != 0);
+                STEP_CLIMB_SWING_TEST_ENABLE != 0,
+                STEP_CLIMB_NO_LQR_TEST_ENABLE != 0);
 #else
         StepClimbCommand_t step_cmd = {};
         step_cmd.allow_lqr = true;

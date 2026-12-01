@@ -21,7 +21,7 @@ StepClimbState_t StepClimb_GetState(void) { return s_state; }
 StepClimbCommand_t StepClimb_Update(float dt, bool ch6, bool enabled, bool lqr_switch,
                                     bool stand_up, float l0_l, float l0_r,
                                     float theta_l, float theta_r, float current_leg_target_m,
-                                    bool swing_test_only) {
+                                    bool swing_test_only, bool no_lqr_test) {
     StepClimbCommand_t cmd = {};
     cmd.allow_lqr = true;
     if (!ch6 || !enabled || !lqr_switch) {
@@ -90,12 +90,16 @@ StepClimbCommand_t StepClimb_Update(float dt, bool ch6, bool enabled, bool lqr_s
                         STEP_CLIMB_LENGTH_TOLERANCE_M;
         s_arrival_time_s = length_ok ? s_arrival_time_s + dt : 0.0f;
         if (s_arrival_time_s >= STEP_CLIMB_ARRIVAL_CONFIRM_S) {
-            s_state = STEP_CLIMB_RECOVER;
+            s_state = no_lqr_test ? STEP_CLIMB_TEST_COMPLETE : STEP_CLIMB_RECOVER;
             s_action_time_s = 0.0f;
             s_arrival_time_s = 0.0f;
         } else if (s_action_time_s >= STEP_CLIMB_ACTION_TIMEOUT_S) {
             s_state = STEP_CLIMB_FAULT_HOLD;
         }
+    } else if (s_state == STEP_CLIMB_TEST_COMPLETE) {
+        /* 动作完成后停止摆腿并释放腿长，直到退出测试始终禁止 LQR。 */
+        cmd.force_not_up = true;
+        cmd.allow_lqr = false;
     } else if (s_state == STEP_CLIMB_RECOVER) {
         /* 放行 LQR 起身，双腿稳定在竖直附近前保持最短腿长。 */
         cmd.allow_lqr = enabled && lqr_switch;
