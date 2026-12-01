@@ -204,14 +204,14 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
     if (!LEG_CONTROL_TEST_MODE && swing_pid_enable && leg_pid_enabled) {
         const float swing_output_limit = swing_joint_capacity_limit
                 ? INFINITY : LEG_SWING_PID_OUTPUT_LIMIT_NM;
-        const float tp_l = PID_Angle_Float_Dt(&leg_swing_pid_l, swing_target_rad,
+        const float tp_l = PID_Angle_Float_Measurement_Dt(&leg_swing_pid_l, swing_target_rad,
                 pClassicData->States_Data.theta_L, LEG_SWING_PID_I_OUTPUT_LIMIT_NM,
-                swing_output_limit, dt);
+                swing_output_limit, dt, pClassicData->States_Data.d_theta_L);
         pClassicData->Contronller_Data.Tp_L += LEG_SWING_PID_OUTPUT_SIGN * tp_l;
         if (swing_right_enable) {
-            const float tp_r = PID_Angle_Float_Dt(&leg_swing_pid_r, swing_target_rad,
+            const float tp_r = PID_Angle_Float_Measurement_Dt(&leg_swing_pid_r, swing_target_rad,
                     pClassicData->States_Data.theta_R, LEG_SWING_PID_I_OUTPUT_LIMIT_NM,
-                    swing_output_limit, dt);
+                    swing_output_limit, dt, pClassicData->States_Data.d_theta_R);
             pClassicData->Contronller_Data.Tp_R += LEG_SWING_PID_OUTPUT_SIGN * tp_r;
         } else {
             leg_swing_pid_r.Err_Int = 0.0f;
