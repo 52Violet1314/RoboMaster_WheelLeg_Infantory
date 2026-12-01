@@ -605,6 +605,7 @@ void CaculateTask(void *pvParameters) {
 #else
                           false, 0.0f,
 #endif
+                          step_cmd.step_length_pid,
                           swing_pid_enable,
                           true,
                           step_cmd.swing_pid_enable,

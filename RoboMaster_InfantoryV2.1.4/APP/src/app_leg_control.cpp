@@ -14,6 +14,18 @@ static Float_PID_Typedef leg_swing_pid_r;
 static float length_pid_force_l_n = 0.0f;
 static float length_pid_force_r_n = 0.0f;
 
+static void LegControl_SetLengthPidGains(Float_PID_Typedef *pid, bool step_mode) {
+    const float kp = step_mode ? STEP_LEG_LENGTH_PID_KP : LEG_LENGTH_PID_KP;
+    const float ki = step_mode ? STEP_LEG_LENGTH_PID_KI : LEG_LENGTH_PID_KI;
+    const float kd = step_mode ? STEP_LEG_LENGTH_PID_KD : LEG_LENGTH_PID_KD;
+    if (pid->Ki != ki) {
+        pid->Err_Int = ki > 0.0f ? pid->Ki * pid->Err_Int / ki : 0.0f;
+    }
+    pid->Kp = kp;
+    pid->Ki = ki;
+    pid->Kd = kd;
+}
+
 void LegControl_GetLengthPidForce(float *left_n, float *right_n) {
     *left_n = length_pid_force_l_n;
     *right_n = length_pid_force_r_n;
@@ -39,7 +51,7 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
                        bool stand_up, bool leg_pid_enabled, bool lqr_enabled, bool airborne,
                        int16_t leg_knob_channel, bool override_leg_target,
                        float override_leg_target_m, bool force_min_leg_target,
-                       bool override_left_length, float left_length_target_m,
+                       bool override_left_length, float left_length_target_m, bool step_length_pid,
                        bool swing_pid_enable, bool swing_right_enable,
                        bool swing_joint_capacity_limit,
                        float swing_target_rad, float leg_target_offset_m) {
@@ -164,6 +176,10 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
     }
     /* 总使能前禁止积分；限幅直接使用积分输出单位 N。 */
     constexpr float leg_pid_iout_limit_n = LEG_LENGTH_PID_I_OUTPUT_LIMIT_N;
+#if !LEG_CONTROL_TEST_MODE
+    LegControl_SetLengthPidGains(&leg_length_pid_l, step_length_pid);
+#endif
+    LegControl_SetLengthPidGains(&leg_length_pid_r, step_length_pid);
     const float leg_r_iout_limit_n = leg_pid_enabled ? leg_pid_iout_limit_n : 0.0f;
     const float leg_r_out_limit = leg_pid_enabled ? INFINITY : 0.0f;
 #if !LEG_CONTROL_TEST_MODE

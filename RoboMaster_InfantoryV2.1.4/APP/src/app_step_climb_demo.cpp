@@ -7,6 +7,7 @@ static float s_detect_time_s = 0.0f;
 static float s_release_time_s = 0.0f;
 static float s_arrival_time_s = 0.0f;
 static float s_swing_leg_target_m = 0.140f;
+static bool s_step_length_pid = false;
 
 void StepClimb_Init(void) {
     s_state = STEP_CLIMB_IDLE;
@@ -15,6 +16,7 @@ void StepClimb_Init(void) {
     s_release_time_s = 0.0f;
     s_arrival_time_s = 0.0f;
     s_swing_leg_target_m = STEP_CLIMB_TARGET_LENGTH_M;
+    s_step_length_pid = false;
 }
 StepClimbState_t StepClimb_GetState(void) { return s_state; }
 
@@ -65,6 +67,7 @@ StepClimbCommand_t StepClimb_Update(float dt, bool ch6, bool enabled, bool lqr_s
         s_arrival_time_s = angle_ok ? s_arrival_time_s + dt : 0.0f;
         if (s_arrival_time_s >= STEP_CLIMB_ARRIVAL_CONFIRM_S) {
             s_state = swing_test_only ? STEP_CLIMB_TEST_HOLD : STEP_CLIMB_RETRACT;
+            s_step_length_pid = !swing_test_only;
             s_action_time_s = 0.0f;
             s_arrival_time_s = 0.0f;
         } else if (s_action_time_s >= STEP_CLIMB_ACTION_TIMEOUT_S) {
@@ -79,6 +82,7 @@ StepClimbCommand_t StepClimb_Update(float dt, bool ch6, bool enabled, bool lqr_s
         s_action_time_s += dt;
         cmd.force_not_up = true;
         cmd.override_leg_length = true;
+        cmd.step_length_pid = true;
         cmd.swing_pid_enable = enabled;
         cmd.allow_lqr = false;
         cmd.leg_length_target_m = STEP_CLIMB_TARGET_LENGTH_M;
@@ -97,10 +101,12 @@ StepClimbCommand_t StepClimb_Update(float dt, bool ch6, bool enabled, bool lqr_s
             s_state = STEP_CLIMB_FAULT_HOLD;
         }
     } else if (s_state == STEP_CLIMB_TEST_COMPLETE) {
+        s_step_length_pid = false;
         /* 动作完成后停止摆腿并释放腿长，直到退出测试始终禁止 LQR。 */
         cmd.force_not_up = true;
         cmd.allow_lqr = false;
     } else if (s_state == STEP_CLIMB_RECOVER) {
+        s_step_length_pid = false;
         /* 放行 LQR 起身，双腿稳定在竖直附近前保持最短腿长。 */
         cmd.allow_lqr = enabled && lqr_switch;
         cmd.override_leg_length = true;
@@ -122,6 +128,7 @@ StepClimbCommand_t StepClimb_Update(float dt, bool ch6, bool enabled, bool lqr_s
     if (s_state == STEP_CLIMB_FAULT_HOLD) {
         cmd.force_not_up = true;
         cmd.override_leg_length = !swing_test_only;
+        cmd.step_length_pid = s_step_length_pid;
         cmd.swing_pid_enable = enabled;
         cmd.allow_lqr = false;
         cmd.leg_length_target_m = STEP_CLIMB_TARGET_LENGTH_M;

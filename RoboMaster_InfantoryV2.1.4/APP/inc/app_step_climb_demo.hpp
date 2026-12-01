@@ -33,6 +33,7 @@ typedef enum { STEP_CLIMB_IDLE, STEP_CLIMB_ARMED, STEP_CLIMB_SWING_REAR,
 typedef struct {
     bool force_not_up;
     bool override_leg_length;
+    bool step_length_pid;
     bool swing_pid_enable;
     bool allow_lqr;
     float leg_length_target_m;
