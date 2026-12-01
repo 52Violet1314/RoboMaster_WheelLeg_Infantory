@@ -715,7 +715,8 @@ void CaculateTask(void *pvParameters) {
                 if (left_length_test_active) {
                     const int target_mm = (int)lroundf(left_length_test_target * 1000.0f);
                     const int actual_mm = (int)lroundf(pClassicData->Leg_Data.L0_L * 1000.0f);
-                    uart_print("%d,%d\r\n", target_mm, actual_mm);
+                    const int right_mm = (int)lroundf(pClassicData->Leg_Data.L0_R * 1000.0f);
+                    uart_print("%d,%d,%d\r\n", target_mm, actual_mm, right_mm);
                 } else
 #elif STEP_CLIMB_SWING_TEST_ENABLE
                 if (step_cmd.swing_pid_enable) {
