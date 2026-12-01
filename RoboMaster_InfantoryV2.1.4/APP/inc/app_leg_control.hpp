@@ -17,7 +17,6 @@
 #define LEG_LENGTH_PID_KD                   70.0f  // N·s/m，乘负的实际腿长速度 (m/s)
 #define LEG_LENGTH_PID_DEADBAND_M           0.0001f
 #define LEG_LENGTH_PID_I_OUTPUT_LIMIT_N     20.0f
-#define LEG_LENGTH_PID_OUTPUT_LIMIT_N      100.0f
 #define LEG_SWING_PID_KP                    20.0f
 #define LEG_SWING_PID_KI                    10.0f
 #define LEG_SWING_PID_KD                    2.0f

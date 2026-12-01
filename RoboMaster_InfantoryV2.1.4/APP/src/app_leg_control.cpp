@@ -159,10 +159,10 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
     /* 总使能前禁止积分；限幅直接使用积分输出单位 N。 */
     constexpr float leg_pid_iout_limit_n = LEG_LENGTH_PID_I_OUTPUT_LIMIT_N;
     const float leg_r_iout_limit_n = leg_pid_enabled ? leg_pid_iout_limit_n : 0.0f;
-    const float leg_r_out_limit = leg_pid_enabled ? LEG_LENGTH_PID_OUTPUT_LIMIT_N : 0.0f;
+    const float leg_r_out_limit = leg_pid_enabled ? INFINITY : 0.0f;
 #if !LEG_CONTROL_TEST_MODE
     const float leg_l_iout_limit_n = leg_pid_enabled ? leg_pid_iout_limit_n : 0.0f;
-    const float leg_l_out_limit = leg_pid_enabled ? LEG_LENGTH_PID_OUTPUT_LIMIT_N : 0.0f;
+    const float leg_l_out_limit = leg_pid_enabled ? INFINITY : 0.0f;
 #endif
     /* PID_Max_Float 由 Ki 是否为正决定是否累加积分；失能时临时置零，调用后恢复参数，避免未使能期间产生任何积分项。 */
     const float leg_l_ki = leg_length_pid_l.Ki;
@@ -229,17 +229,4 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
         pClassicData->Contronller_Data.F0_R = 0.0f;
     }
 
-    /* 腿长算法的最终虚拟腿向力保护。放在本文件，保证 PID 的各模式、
-     * 补偿叠加和 F0 限幅是一个可审查的整体；进入 VMC 的 F0 永远不超限。 */
-    const float f0_limit_n = leg_pid_enabled ? LEG_LENGTH_PID_OUTPUT_LIMIT_N : 0.0f;
-    if (pClassicData->Contronller_Data.F0_L > f0_limit_n) {
-        pClassicData->Contronller_Data.F0_L = f0_limit_n;
-    } else if (pClassicData->Contronller_Data.F0_L < -f0_limit_n) {
-        pClassicData->Contronller_Data.F0_L = -f0_limit_n;
-    }
-    if (pClassicData->Contronller_Data.F0_R > f0_limit_n) {
-        pClassicData->Contronller_Data.F0_R = f0_limit_n;
-    } else if (pClassicData->Contronller_Data.F0_R < -f0_limit_n) {
-        pClassicData->Contronller_Data.F0_R = -f0_limit_n;
-    }
 }
