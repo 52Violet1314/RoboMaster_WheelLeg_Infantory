@@ -449,23 +449,15 @@ void CaculateTask(void *pvParameters) {
             pClassicData->Leg_Data.L0_R < kLqrEnableMaxLegLengthM) {
             lqr_length_qualified = true;
         }
-#if STEP_CLIMB_SWING_TEST_ENABLE
-        StepClimbCommand_t step_cmd = {};
-        step_cmd.allow_lqr = true;
-        if (remote_snapshot.step_climb_enable && total_enable) {
-            const float stick = fminf(fmaxf(remote_snapshot.target_y_vel / 4.0f, -1.0f), 1.0f);
-            step_cmd.force_not_up = true;
-            step_cmd.swing_pid_enable = true;
-            step_cmd.allow_lqr = false;
-            step_cmd.swing_target_rad = stick * STEP_CLIMB_SWING_TEST_MAX_ANGLE_RAD;
-        }
-#elif STEP_CLIMB_CONTROL_ENABLE
+#if STEP_CLIMB_SWING_TEST_ENABLE || STEP_CLIMB_CONTROL_ENABLE
         const bool step_detection_enabled = (remote_snapshot.step_climb_enable != 0U);
         const StepClimbCommand_t step_cmd = StepClimb_Update(
-                cal_dt, step_detection_enabled, total_enable, lqr_switch_enabled,
+                cal_dt, step_detection_enabled, total_enable,
+                lqr_switch_enabled && lqr_length_qualified,
                 StandState_IsUp(),
                 pClassicData->Leg_Data.L0_L, pClassicData->Leg_Data.L0_R,
-                pClassicData->States_Data.theta_L, pClassicData->States_Data.theta_R);
+                pClassicData->States_Data.theta_L, pClassicData->States_Data.theta_R,
+                STEP_CLIMB_SWING_TEST_ENABLE != 0);
 #else
         StepClimbCommand_t step_cmd = {};
         step_cmd.allow_lqr = true;
@@ -600,11 +592,7 @@ void CaculateTask(void *pvParameters) {
                           remote_snapshot.leg_length_channel,
                           override_leg_target, override_leg_target_m,
                           swing_pid_enable,
-#if STEP_CLIMB_SWING_TEST_ENABLE
-                          false,
-#else
                           true,
-#endif
                           step_cmd.swing_pid_enable,
                           swing_target_rad,
                           landing_soft_active ? -GROUND_LANDING_SOFT_OFFSET_M : 0.0f);
@@ -626,15 +614,6 @@ void CaculateTask(void *pvParameters) {
 
         /* VMC 后只限髋关节实际扭矩；轮力 Fw 不属于 VMC。 */
         VMC_LimitJointTorques(pClassicData);
-#if STEP_CLIMB_SWING_TEST_ENABLE
-        /* 台架测试仅放行左腿，右腿与轮毂保持零扭矩。 */
-        if (step_cmd.swing_pid_enable) {
-            pClassicData->Contronller_Data.T1_R = 0.0f;
-            pClassicData->Contronller_Data.T2_R = 0.0f;
-            pClassicData->Contronller_Data.Fw_L = 0.0f;
-            pClassicData->Contronller_Data.Fw_R = 0.0f;
-        }
-#endif
 #if LEG_CONTROL_TEST_MODE
         pClassicData->Contronller_Data.T1_L = 0.0f;
         pClassicData->Contronller_Data.T2_L = 0.0f;

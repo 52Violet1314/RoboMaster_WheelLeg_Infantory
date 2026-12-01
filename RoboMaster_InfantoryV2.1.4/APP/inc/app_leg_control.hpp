@@ -18,9 +18,9 @@
 #define LEG_LENGTH_PID_DEADBAND_M           0.0001f
 #define LEG_LENGTH_PID_I_OUTPUT_LIMIT_N     20.0f
 #define LEG_LENGTH_PID_OUTPUT_LIMIT_N      100.0f
-#define LEG_SWING_PID_KP                    5.0f
-#define LEG_SWING_PID_KI                    20.0f
-#define LEG_SWING_PID_KD                    0.8f
+#define LEG_SWING_PID_KP                    20.0f
+#define LEG_SWING_PID_KI                    10.0f
+#define LEG_SWING_PID_KD                    2.0f
 #define LEG_SWING_PID_I_OUTPUT_LIMIT_NM     1.0f
 #define LEG_SWING_PID_OUTPUT_LIMIT_NM       4.0f
 /* 地面系 theta 与 VMC phi0 方向相反，摆腿 PID 力矩需反向映射。 */

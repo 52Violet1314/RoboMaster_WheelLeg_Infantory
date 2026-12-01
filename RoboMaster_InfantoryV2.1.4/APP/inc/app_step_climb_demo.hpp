@@ -5,10 +5,9 @@
 #include <stdbool.h>
 
 /* 台阶状态机编译开关；CH6 仍是运行时使能。 */
-#define STEP_CLIMB_CONTROL_ENABLE              0
-/* 台架摆腿 PID 测试：CH6 开启时，CH3 摇杆控制地面系目标角。 */
-#define STEP_CLIMB_SWING_TEST_ENABLE           1
-#define STEP_CLIMB_SWING_TEST_MAX_ANGLE_RAD    1.04719755f
+#define STEP_CLIMB_CONTROL_ENABLE              1
+/* 测试模式复用台阶触发和后摆，完成后保持后摆，不收腿。 */
+#define STEP_CLIMB_SWING_TEST_ENABLE           0
 
 /* CH6（Channel[6]）模式开关；保持 CH7=LQR、CH9=总使能由操作手控制。 */
 #define STEP_CLIMB_SWITCH_THRESHOLD             100
@@ -21,6 +20,7 @@
 #define STEP_CLIMB_RECOVER_TIMEOUT_S           3.0f
 
 typedef enum { STEP_CLIMB_IDLE, STEP_CLIMB_ARMED, STEP_CLIMB_SWING_REAR,
+               STEP_CLIMB_TEST_HOLD,
                STEP_CLIMB_RETRACT, STEP_CLIMB_RECOVER,
                STEP_CLIMB_FAULT_HOLD } StepClimbState_t;
 
@@ -36,7 +36,8 @@ typedef struct {
 void StepClimb_Init(void);
 StepClimbCommand_t StepClimb_Update(float dt, bool ch6_enable, bool total_enable,
                                     bool lqr_switch_enable, bool stand_up,
-                                    float l0_l, float l0_r, float theta_l, float theta_r);
+                                    float l0_l, float l0_r, float theta_l, float theta_r,
+                                    bool swing_test_only);
 StepClimbState_t StepClimb_GetState(void);
 
 #endif

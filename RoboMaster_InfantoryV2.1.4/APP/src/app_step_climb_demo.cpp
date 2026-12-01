@@ -14,10 +14,10 @@ StepClimbState_t StepClimb_GetState(void) { return s_state; }
 
 StepClimbCommand_t StepClimb_Update(float dt, bool ch6, bool enabled, bool lqr_switch,
                                     bool stand_up, float l0_l, float l0_r,
-                                    float theta_l, float theta_r) {
+                                    float theta_l, float theta_r, bool swing_test_only) {
     StepClimbCommand_t cmd = {};
     cmd.allow_lqr = true;
-    if (!ch6 || !enabled) {
+    if (!ch6 || !enabled || !lqr_switch) {
         StepClimb_Init();
         return cmd;
     }
@@ -51,11 +51,16 @@ StepClimbCommand_t StepClimb_Update(float dt, bool ch6, bool enabled, bool lqr_s
                 fabsf(remainderf(theta_r - cmd.swing_target_rad, 6.283185307179586f)) <=
                         STEP_CLIMB_ANGLE_TOLERANCE_RAD;
         if (angle_ok) {
-            s_state = STEP_CLIMB_RETRACT;
+            s_state = swing_test_only ? STEP_CLIMB_TEST_HOLD : STEP_CLIMB_RETRACT;
             s_action_time_s = 0.0f;
         } else if (s_action_time_s >= STEP_CLIMB_ACTION_TIMEOUT_S) {
             s_state = STEP_CLIMB_FAULT_HOLD;
         }
+    } else if (s_state == STEP_CLIMB_TEST_HOLD) {
+        cmd.force_not_up = true;
+        cmd.swing_pid_enable = enabled;
+        cmd.allow_lqr = false;
+        cmd.swing_target_rad = STEP_CLIMB_TARGET_REAR_ANGLE_RAD;
     } else if (s_state == STEP_CLIMB_RETRACT) {
         s_action_time_s += dt;
         cmd.force_not_up = true;
@@ -91,7 +96,7 @@ StepClimbCommand_t StepClimb_Update(float dt, bool ch6, bool enabled, bool lqr_s
     }
     if (s_state == STEP_CLIMB_FAULT_HOLD) {
         cmd.force_not_up = true;
-        cmd.override_leg_length = true;
+        cmd.override_leg_length = !swing_test_only;
         cmd.swing_pid_enable = enabled;
         cmd.allow_lqr = false;
         cmd.leg_length_target_m = STEP_CLIMB_TARGET_LENGTH_M;
