@@ -4,11 +4,13 @@
 static StepClimbState_t s_state = STEP_CLIMB_IDLE;
 static float s_action_time_s = 0.0f;
 static float s_detect_time_s = 0.0f;
+static float s_release_time_s = 0.0f;
 
 void StepClimb_Init(void) {
     s_state = STEP_CLIMB_IDLE;
     s_action_time_s = 0.0f;
     s_detect_time_s = 0.0f;
+    s_release_time_s = 0.0f;
 }
 StepClimbState_t StepClimb_GetState(void) { return s_state; }
 
@@ -42,6 +44,8 @@ StepClimbCommand_t StepClimb_Update(float dt, bool ch6, bool enabled, bool lqr_s
     if (s_state == STEP_CLIMB_SWING_REAR) {
         s_action_time_s += dt;
         cmd.force_not_up = true;
+        cmd.override_leg_length = !swing_test_only;
+        cmd.leg_length_target_m = STEP_CLIMB_TARGET_LENGTH_M;
         cmd.swing_pid_enable = enabled;
         cmd.allow_lqr = false;
         cmd.swing_target_rad = STEP_CLIMB_TARGET_REAR_ANGLE_RAD;
@@ -81,17 +85,22 @@ StepClimbCommand_t StepClimb_Update(float dt, bool ch6, bool enabled, bool lqr_s
             s_state = STEP_CLIMB_FAULT_HOLD;
         }
     } else if (s_state == STEP_CLIMB_RECOVER) {
-        /* 后摆、收腿完成后释放两个目标，由原 LQR 起身。重力补偿只服从
-         * 起身状态模块的结果。 */
+        /* 放行 LQR 起身，双腿稳定在竖直附近前保持最短腿长。 */
         cmd.allow_lqr = enabled && lqr_switch;
-        s_action_time_s += dt;
-        if (stand_up) {
+        cmd.override_leg_length = true;
+        cmd.leg_length_target_m = STEP_CLIMB_TARGET_LENGTH_M;
+        if (fabsf(theta_l) < STEP_CLIMB_RELEASE_ANGLE_RAD &&
+            fabsf(theta_r) < STEP_CLIMB_RELEASE_ANGLE_RAD) {
+            s_release_time_s += dt;
+        } else {
+            s_release_time_s = 0.0f;
+        }
+        if (s_release_time_s >= STEP_CLIMB_RELEASE_CONFIRM_S) {
             s_state = STEP_CLIMB_ARMED;
             s_action_time_s = 0.0f;
+            s_release_time_s = 0.0f;
             cmd = {};
             cmd.allow_lqr = true;
-        } else if (s_action_time_s >= STEP_CLIMB_RECOVER_TIMEOUT_S) {
-            s_state = STEP_CLIMB_FAULT_HOLD;
         }
     }
     if (s_state == STEP_CLIMB_FAULT_HOLD) {

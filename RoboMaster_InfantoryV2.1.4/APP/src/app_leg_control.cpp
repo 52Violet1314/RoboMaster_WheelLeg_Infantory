@@ -38,7 +38,8 @@ void LegControl_Init(void) {
 void LegControl_Update(Classic_Data_t *pClassicData, float dt,
                        bool stand_up, bool leg_pid_enabled, bool lqr_enabled, bool airborne,
                        int16_t leg_knob_channel, bool override_leg_target,
-                       float override_leg_target_m, bool swing_pid_enable, bool swing_right_enable,
+                       float override_leg_target_m, bool force_min_leg_target,
+                       bool swing_pid_enable, bool swing_right_enable,
                        bool swing_joint_capacity_limit,
                        float swing_target_rad, float leg_target_offset_m) {
     float spring_preload_f0_l = 0.0f;
@@ -104,14 +105,14 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
     }
     if (override_leg_target) leg_knob_target_m = override_leg_target_m;
     leg_knob_target_m += leg_target_offset_m;
-    if (stand_up && !LEG_CONTROL_TEST_MODE) {
+    if (stand_up && !LEG_CONTROL_TEST_MODE && !force_min_leg_target) {
         leg_knob_target_m = fminf(fmaxf(leg_knob_target_m, leg_knob_stand_min_m),
                                   leg_knob_stand_max_m);
     }
     pClassicData->Target_Data.Target_LegLong = leg_knob_target_m;
 
     const bool roll_stability_enabled =
-            leg_pid_enabled && !LEG_CONTROL_TEST_MODE;
+            leg_pid_enabled && !LEG_CONTROL_TEST_MODE && !force_min_leg_target;
     // 每单位 Roll 修正请求两倍腿长差，最大腿长差就是完整站立行程。
     const float roll_travel_m = 0.5f * (leg_knob_stand_max_m - leg_knob_stand_min_m);
     const RollStabilityOutput_t roll_output = RollStability_Update(
@@ -124,7 +125,7 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
                          roll_output.leg_length_delta_m;
     float leg_target_r = pClassicData->Target_Data.Target_LegLong -
                          roll_output.leg_length_delta_m;
-    if (stand_up && !LEG_CONTROL_TEST_MODE) {
+    if (stand_up && !LEG_CONTROL_TEST_MODE && !force_min_leg_target) {
         const auto clamp_leg_target = [&](float target_m) {
             return fminf(fmaxf(target_m, leg_knob_stand_min_m), leg_knob_stand_max_m);
         };

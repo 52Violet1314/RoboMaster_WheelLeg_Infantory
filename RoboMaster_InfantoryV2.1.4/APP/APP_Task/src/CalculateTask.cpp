@@ -582,15 +582,15 @@ void CaculateTask(void *pvParameters) {
          * 0.340 m。该状态来自上一拍在起身工作角内完成确认的 Fn 结果。 */
         const bool override_leg_target =
                 airborne_control_active || step_cmd.override_leg_length;
-        const float override_leg_target_m = airborne_control_active
-                ? GROUND_DETECTION_LEG_TARGET_M : step_cmd.leg_length_target_m;
+        const float override_leg_target_m = step_cmd.override_leg_length
+                ? step_cmd.leg_length_target_m : GROUND_DETECTION_LEG_TARGET_M;
         const bool swing_pid_enable = step_cmd.swing_pid_enable;
         const float swing_target_rad = step_cmd.swing_target_rad;
 #endif
         LegControl_Update(pClassicData, cal_dt, stand_up, leg_pid_enabled, lqr_enabled,
                           airborne_control_active,
                           remote_snapshot.leg_length_channel,
-                          override_leg_target, override_leg_target_m,
+                          override_leg_target, override_leg_target_m, step_cmd.override_leg_length,
                           swing_pid_enable,
                           true,
                           step_cmd.swing_pid_enable,
