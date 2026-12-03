@@ -243,6 +243,7 @@ static SemaphoreHandle_t uart_dma_done = NULL;
 // DMA 双缓冲（放在 SRAM4/RAM_D1，DTCM DMA 不可达）
 static char uart_dma_buf[2][UART_BUFFER_SIZE]
     __attribute__((aligned(32), section(".sram4")));
+static uint8_t uart_dma_buf_idx = 0;
 
 void bsp_UART_Init(void) {
   uart_dma_done = xSemaphoreCreateBinary();
@@ -261,15 +262,14 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart) {
 // UART打印函数（DMA 方式 + 双缓冲 + 信号量同步）
 // H7 DMA TX 流程：DMA TC 中断搬运完 → UART TC 中断发完最后一字节 → 回调
 void uart_print(const char *fmt, ...) {
-  static uint8_t buf_idx = 0;
 
   // 等待上一次 DMA 传输完成（调度器启动前 sem=NULL，跳过）
   if (uart_dma_done != NULL) {
     xSemaphoreTake(uart_dma_done, pdMS_TO_TICKS(20));
   }
 
-  buf_idx ^= 1;
-  char *buf = uart_dma_buf[buf_idx];
+  uart_dma_buf_idx ^= 1;
+  char *buf = uart_dma_buf[uart_dma_buf_idx];
 
   va_list args;
   va_start(args, fmt);
@@ -281,6 +281,21 @@ void uart_print(const char *fmt, ...) {
     SCB_CleanDCache_by_Addr((uint32_t *)buf, (len + 31) & ~31);
     HAL_UART_Transmit_DMA(&huart1, (uint8_t *)buf, len);
   }
+}
+
+int uart_try_print(const char *data, uint16_t len) {
+  if (data == NULL || len == 0U || len >= UART_BUFFER_SIZE || uart_dma_done == NULL)
+    return 0;
+  if (xSemaphoreTake(uart_dma_done, 0) != pdTRUE) return 0;
+  uart_dma_buf_idx ^= 1;
+  char *buf = uart_dma_buf[uart_dma_buf_idx];
+  memcpy(buf, data, len);
+  SCB_CleanDCache_by_Addr((uint32_t *)buf, (len + 31U) & ~31U);
+  if (HAL_UART_Transmit_DMA(&huart1, (uint8_t *)buf, len) != HAL_OK) {
+    xSemaphoreGive(uart_dma_done);
+    return 0;
+  }
+  return 1;
 }
 
 // 阻塞式打印：轮询 HAL_UART_Transmit，不依赖 DMA / RTOS 原语

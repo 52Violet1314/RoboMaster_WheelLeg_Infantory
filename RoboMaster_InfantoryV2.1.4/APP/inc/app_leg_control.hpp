@@ -42,5 +42,7 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
 
 /* 获取本轮纯腿长 PID 输出（N）：不含弹簧、固定 +10 N、roll 等补偿。 */
 void LegControl_GetLengthPidForce(float *left_n, float *right_n);
+/* 获取加入 roll 修正并限幅后的左右腿长目标（m）。 */
+void LegControl_GetLengthTargets(float *left_m, float *right_m);
 
 #endif

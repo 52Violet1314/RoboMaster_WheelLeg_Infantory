@@ -62,6 +62,8 @@ void SBUS_Debug_Print(RingBuffer_t *rb);
 // UART utility functions
 void bsp_UART_Init(void);
 void uart_print(const char *fmt, ...);
+/* 调试数据非阻塞发送；忙时返回 0。 */
+int uart_try_print(const char *data, uint16_t len);
 
 // 阻塞式打印：轮询 HAL_UART_Transmit，不依赖 DMA/RTOS，适合调度器启动前和临界区
 void uart_print_blocking(const char *fmt, ...);

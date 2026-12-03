@@ -205,19 +205,72 @@ static void ChassisControl_ClearOutputs(Classic_Data_t *data) {
     data->Contronller_Data.Feeder_Speed_Command_Rad_S = 0.0f;
 }
 
-/* FireWater: 状态、腿长(mm)、目标(mm)、LQR、许可、故障和轮端力矩(mN·m)。 */
+/* 故障位锁存至复位：bit0电机、bit1 IMU、bit2遥控。 */
+static uint32_t s_diag_fault_latched = 0U;
+static uint32_t s_diag_timeout_latched = 0U;
+static uint32_t s_diag_driver_latched = 0U;
+static uint32_t s_diag_uart_dropped = 0U;
+static uint32_t s_diag_lqr_revoke_reason = 0U;
+static uint32_t s_diag_lqr_revoke_count = 0U;
+
 static void StepClimb_Data_Print(const Classic_Data_t *data, bool lqr_enabled,
-                                 bool lqr_qualified, bool motor_fault) {
-    uart_print("%u,%d,%d,%d,%u,%u,%u,%u,%u,%d,%d\r\n",
-               (unsigned)StepClimb_GetState(),
-               (int)lroundf(data->Leg_Data.L0_L * 1000.0f),
-               (int)lroundf(data->Leg_Data.L0_R * 1000.0f),
-               (int)lroundf(data->Target_Data.Target_LegLong * 1000.0f),
-               (unsigned)lqr_enabled, (unsigned)lqr_qualified,
-               (unsigned)motor_fault, (unsigned)imu_data_timeout_flag,
-               (unsigned)remote_data_timeout_flag,
-               (int)lroundf(data->Contronller_Data.Fw_L * 1000.0f),
-               (int)lroundf(data->Contronller_Data.Fw_R * 1000.0f));
+                                 bool lqr_qualified, bool motor_fault,
+                                 bool lqr_switch, bool ch6, bool stale, bool landing_soft) {
+    const bool stand = StandState_IsUp();
+    const bool gate = !stale && data->Contronller_Data.total_enable && lqr_enabled && stand &&
+            fabsf(data->States_Data.theta_L) < STAND_UP_ENTER_ANGLE_ABS_RAD &&
+            fabsf(data->States_Data.theta_R) < STAND_UP_ENTER_ANGLE_ABS_RAD;
+    float leg_target_l_m = 0.0f;
+    float leg_target_r_m = 0.0f;
+    if (!stale) {
+        LegControl_GetLengthTargets(&leg_target_l_m, &leg_target_r_m);
+    }
+    const int v[] = {
+        (int)xTaskGetTickCount(), (int)gate, (int)stand, (int)lqr_enabled,
+        (int)GroundDetection_IsOffGround(GD_SIDE_LEFT),
+        (int)GroundDetection_IsOffGround(GD_SIDE_RIGHT), (int)GroundDetection_IsAirborne(),
+        (int)lroundf(GroundDetection_GetFn(GD_SIDE_LEFT) * 1000.0f),
+        (int)lroundf(GroundDetection_GetFn(GD_SIDE_RIGHT) * 1000.0f),
+        (int)lroundf(GroundDetection_GetRawFn(GD_SIDE_LEFT) * 1000.0f),
+        (int)lroundf(GroundDetection_GetRawFn(GD_SIDE_RIGHT) * 1000.0f),
+        (int)lroundf(GroundDetection_GetWheelAccel(GD_SIDE_LEFT) * 1000.0f),
+        (int)lroundf(GroundDetection_GetWheelAccel(GD_SIDE_RIGHT) * 1000.0f),
+        (int)lroundf(data->IMU_Data.accel_v * 1000.0f),
+        (int)lroundf(data->States_Data.theta_L * 57295.7795f),
+        (int)lroundf(data->States_Data.theta_R * 57295.7795f),
+        (int)GroundDetection_IsValid(GD_SIDE_LEFT), (int)GroundDetection_IsValid(GD_SIDE_RIGHT),
+        (int)landing_soft, (int)stale, (int)s_diag_uart_dropped,
+        (int)lqr_qualified, (int)lqr_switch,
+        (int)data->Contronller_Data.total_enable, (int)ch6,
+        (int)s_diag_lqr_revoke_reason, (int)s_diag_lqr_revoke_count,
+        (int)motor_fault, (int)imu_data_timeout_flag, (int)remote_data_timeout_flag,
+        (int)s_diag_fault_latched, (int)s_diag_timeout_latched,
+        (int)s_diag_driver_latched, (int)StepClimb_GetState(),
+        /* I34~I44：纵向速度/加速度、腿长反馈/目标、F0、轮端力矩、pitch。 */
+        (int)lroundf((stale ? 0.0f : data->States_Data.d_X) * 1000.0f),
+        (int)lroundf(data->IMU_Data.accel_x * 1000.0f),
+        (int)lroundf(data->Leg_Data.L0_L * 1000.0f),
+        (int)lroundf(data->Leg_Data.L0_R * 1000.0f),
+        (int)lroundf(leg_target_l_m * 1000.0f),
+        (int)lroundf(leg_target_r_m * 1000.0f),
+        (int)lroundf((stale ? 0.0f : data->Contronller_Data.F0_L) * 1000.0f),
+        (int)lroundf((stale ? 0.0f : data->Contronller_Data.F0_R) * 1000.0f),
+        (int)lroundf((stale ? 0.0f : data->Contronller_Data.Fw_L) * 1000.0f),
+        (int)lroundf((stale ? 0.0f : data->Contronller_Data.Fw_R) * 1000.0f),
+        (int)lroundf(data->IMU_Data.pitch * 57295.7795f),
+    };
+    char line[512];
+    size_t used = 0;
+    for (size_t i = 0; i < sizeof(v) / sizeof(v[0]); ++i) {
+        const int n = snprintf(line + used, sizeof(line) - used, "%s%d", i ? "," : "", v[i]);
+        if (n < 0 || (size_t)n >= sizeof(line) - used - 2U) {
+            ++s_diag_uart_dropped;
+            return;
+        }
+        used += (size_t)n;
+    }
+    line[used++] = '\r'; line[used++] = '\n'; line[used] = '\0';
+    if (!uart_try_print(line, (uint16_t)used)) ++s_diag_uart_dropped;
 }
 
 static void VMC_ConvertLegFeedbackToWorldState(Classic_Data_t *data,
@@ -290,6 +343,8 @@ void CaculateTask(void *pvParameters) {
     Remote_ControlSnapshot_t remote_snapshot = {};
     Motor_ControlSnapshot_t motor_snapshot = {};
     constexpr TickType_t kMotorRecoveryStepPeriod = pdMS_TO_TICKS(1);
+    constexpr TickType_t kDiagnosticPrintPeriod = pdMS_TO_TICKS(10);
+    TickType_t last_diagnostic_print_tick = 0;
     bool motor_recovery_started = false;
     uint32_t motor_recovery_index = 0U;
     TickType_t motor_recovery_tick = 0;
@@ -335,6 +390,11 @@ void CaculateTask(void *pvParameters) {
         const bool lqr_switch_rising = lqr_switch_now && !lqr_switch_previous;
         lqr_switch_previous = lqr_switch_now;
         if (!lqr_switch_now || pClassicData->Contronller_Data.total_enable == 0U) {
+            if (lqr_length_qualified) {
+                s_diag_lqr_revoke_reason = (!lqr_switch_now ? 8U : 0U) |
+                        (pClassicData->Contronller_Data.total_enable == 0U ? 16U : 0U);
+                ++s_diag_lqr_revoke_count;
+            }
             lqr_length_qualified = false;
         }
         /*
@@ -368,6 +428,16 @@ void CaculateTask(void *pvParameters) {
          * 仍会清零，IMU、遥控以及遥控总使能的保护不变。 */
         const MotorFeedbackHealth_t motor_health =
                 MotorFeedback_EvaluateHealth(motor_snapshot);
+        uint32_t timeout_mask = 0U, driver_mask = 0U;
+        for (uint32_t i = 0; i < 6U; ++i) {
+            if (dm_motor_feedback_is_timeout(i)) timeout_mask |= 1U << i;
+            if (motor_snapshot.driver_fault_state[i]) driver_mask |= 1U << i;
+        }
+        s_diag_timeout_latched |= timeout_mask;
+        s_diag_driver_latched |= driver_mask;
+        const uint32_t fault_bits = (motor_health.motor_feedback_fault ? 1U : 0U) |
+                (imu_data_timeout_flag ? 2U : 0U) | (remote_data_timeout_flag ? 4U : 0U);
+        s_diag_fault_latched |= fault_bits;
         // ControlHealth_Data_Print(imu_snapshot_updated, remote_snapshot_updated,
         //                          motor_snapshot_updated, motor_health.motor_feedback_fault,
         //                          motor_health.hip_driver_fault, motor_snapshot);
@@ -377,6 +447,10 @@ void CaculateTask(void *pvParameters) {
         if (motor_health.motor_feedback_fault || ControlInputs_HaveTimeout()) {
             landing_was_airborne = false;
             landing_soft_active = false;
+            if (lqr_length_qualified) {
+                s_diag_lqr_revoke_reason = fault_bits;
+                ++s_diag_lqr_revoke_count;
+            }
             lqr_length_qualified = false;
             if (motor_health.motor_feedback_fault) {
                 dm_motor_recovery_active = 1U;
@@ -400,11 +474,11 @@ void CaculateTask(void *pvParameters) {
             }
             shaped_target_x_vel = 0.0f;
             ChassisControl_ClearOutputs(pClassicData);
-            static TickType_t last_fault_print_tick = 0;
             const TickType_t fault_now = xTaskGetTickCount();
-            if (fault_now - last_fault_print_tick >= pdMS_TO_TICKS(100)) {
-                StepClimb_Data_Print(pClassicData, false, false, motor_health.motor_feedback_fault);
-                last_fault_print_tick = fault_now;
+            if (fault_now - last_diagnostic_print_tick >= kDiagnosticPrintPeriod) {
+                StepClimb_Data_Print(pClassicData, false, false, motor_health.motor_feedback_fault,
+                                    lqr_switch_now, remote_snapshot.step_climb_enable != 0U, true, false);
+                last_diagnostic_print_tick = fault_now;
             }
             xEventGroupSetBits(ControlEventGroup, Calculate_OK_BIT);
             vTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(1));
@@ -711,10 +785,9 @@ void CaculateTask(void *pvParameters) {
 
         {
             /* 原控制周期末尾调试选择：一次只启用一种，避免不同字段混在同一 CSV 流。 */
-            static TickType_t xLastPrintTick = 0;
             TickType_t xNow = xTaskGetTickCount();
-            if ((xNow - xLastPrintTick) > pdMS_TO_TICKS(100)) {
-                /* 调试打印选择（100ms 一帧，FireWater 纯 CSV，一次只开一个）：
+            if (xNow - last_diagnostic_print_tick >= kDiagnosticPrintPeriod) {
+                /* 调试打印选择（10 ms 一帧，FireWater 纯 CSV，一次只开一个）：
                  * Motor_Data_Print       - 8 列：四髋电机角度(rad)×4 + 速度(rad/s)×2 + 左右轮速
                  * LEG_Data_Print         - 10 列：L0_L,L0_R,dL0_L,dL0_R,phi0_L,phi0_R,
                  *                         rawDphi0_L,rawDphi0_R,kfDphi0_L,kfDphi0_R
@@ -755,10 +828,11 @@ void CaculateTask(void *pvParameters) {
                 } else
 #endif
                 StepClimb_Data_Print(pClassicData, lqr_enabled, lqr_length_qualified,
-                                     motor_health.motor_feedback_fault);
+                                     motor_health.motor_feedback_fault, lqr_switch_enabled,
+                                     remote_snapshot.step_climb_enable != 0U, false, landing_soft_active);
                 // LQR_State_Data_Print(pClassicData);         // LQR 误差 + 轮速 + Fw（震荡定位）
                 // Kalman_Data_Print(pClassicData, cal_dt);  // KF 输入/输出 + K 实际纵向两列
-                xLastPrintTick = xNow;
+                last_diagnostic_print_tick = xNow;
             }
 
         }

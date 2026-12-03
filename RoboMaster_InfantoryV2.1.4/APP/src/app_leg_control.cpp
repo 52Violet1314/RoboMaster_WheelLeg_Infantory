@@ -13,6 +13,8 @@ static Float_PID_Typedef leg_swing_pid_l;
 static Float_PID_Typedef leg_swing_pid_r;
 static float length_pid_force_l_n = 0.0f;
 static float length_pid_force_r_n = 0.0f;
+static float length_target_l_m = 0.0f;
+static float length_target_r_m = 0.0f;
 
 static void LegControl_SetLengthPidGains(Float_PID_Typedef *pid, bool step_mode) {
     const float kp = step_mode ? STEP_LEG_LENGTH_PID_KP : LEG_LENGTH_PID_KP;
@@ -31,9 +33,16 @@ void LegControl_GetLengthPidForce(float *left_n, float *right_n) {
     *right_n = length_pid_force_r_n;
 }
 
+void LegControl_GetLengthTargets(float *left_m, float *right_m) {
+    *left_m = length_target_l_m;
+    *right_m = length_target_r_m;
+}
+
 void LegControl_Init(void) {
     length_pid_force_l_n = 0.0f;
     length_pid_force_r_n = 0.0f;
+    length_target_l_m = 0.0f;
+    length_target_r_m = 0.0f;
 #if LEG_CONTROL_TEST_MODE
     Float_PID_Init(&leg_length_pid_l, 0.0f, 0.0f, 0.0f);
 #else
@@ -160,6 +169,8 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
         leg_target_l = fminf(fmaxf(left_length_target_m, leg_knob_full_min_m),
                              leg_knob_full_max_m);
     }
+    length_target_l_m = leg_target_l;
+    length_target_r_m = leg_target_r;
     const float leg_err_l = leg_target_l - pClassicData->Leg_Data.L0_L;
     const float leg_err_r = leg_target_r - pClassicData->Leg_Data.L0_R;
     /* 死区内误差置零，保留已有积分维持力；D 仍按实际腿速提供阻尼。 */
@@ -215,8 +226,8 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
     /* 双腿确认离地后暂停车重偏置，接地后恢复。 */
     const bool body_weight_enabled = stand_up && lqr_enabled && !LEG_CONTROL_TEST_MODE &&
                                      !airborne;
-    const float stand_offset_l = body_weight_enabled ? 80.0f : 0.0f;
-    const float stand_offset_r = body_weight_enabled ? 80.0f : 0.0f;
+    const float stand_offset_l = body_weight_enabled ? 72.0f : 0.0f;
+    const float stand_offset_r = body_weight_enabled ? 72.0f : 0.0f;
     pClassicData->Contronller_Data.F0_L = leg_l_out + spring_preload_f0_l
             + stand_offset_l
             + roll_output.support_force_delta_n;
