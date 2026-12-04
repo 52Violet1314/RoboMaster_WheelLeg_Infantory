@@ -216,7 +216,7 @@ static uint32_t s_diag_lqr_revoke_reason = 0U;
 static uint32_t s_diag_lqr_revoke_count = 0U;
 
 static void StepClimb_Data_Print(const Classic_Data_t *data, bool lqr_enabled,
-                                 bool lqr_qualified, bool motor_fault,
+                                 bool lqr_startup_qualified, bool motor_fault,
                                  bool lqr_switch, bool ch6, bool stale, bool landing_soft,
                                  uint32_t timeout_mask, uint32_t driver_mask) {
     const bool stand = StandState_IsUp();
@@ -243,7 +243,7 @@ static void StepClimb_Data_Print(const Classic_Data_t *data, bool lqr_enabled,
         (int)lroundf(data->States_Data.theta_R * 57295.7795f),
         (int)GroundDetection_IsValid(GD_SIDE_LEFT), (int)GroundDetection_IsValid(GD_SIDE_RIGHT),
         (int)landing_soft, (int)stale, (int)s_diag_uart_dropped,
-        (int)lqr_qualified, (int)lqr_switch,
+        (int)lqr_startup_qualified, (int)lqr_switch,
         (int)data->Contronller_Data.total_enable, (int)ch6,
         (int)s_diag_lqr_revoke_reason, (int)s_diag_lqr_revoke_count,
         (int)motor_fault, (int)imu_data_timeout_flag, (int)remote_data_timeout_flag,
@@ -316,7 +316,7 @@ static void VMC_ConvertLegFeedbackToWorldState(Classic_Data_t *data,
 }
 
 void CaculateTask(void *pvParameters) {
-    bool lqr_length_qualified = false;
+    bool lqr_startup_qualified = false;
     VMC_Kinematics_t vmc_kinematics;
     Classic_Data_t *pClassicData = (Classic_Data_t *) pvParameters;
     LegControl_Init();
@@ -395,12 +395,12 @@ void CaculateTask(void *pvParameters) {
         pClassicData->Contronller_Data.total_enable = remote_snapshot.total_enable;
         const bool lqr_switch_now = remote_snapshot.lqr_enable != 0U;
         if (!lqr_switch_now || pClassicData->Contronller_Data.total_enable == 0U) {
-            if (lqr_length_qualified) {
+            if (lqr_startup_qualified) {
                 s_diag_lqr_revoke_reason = (!lqr_switch_now ? 8U : 0U) |
                         (pClassicData->Contronller_Data.total_enable == 0U ? 16U : 0U);
                 ++s_diag_lqr_revoke_count;
             }
-            lqr_length_qualified = false;
+            lqr_startup_qualified = false;
         }
         /*
          * 对前向命令先做统一死区，再供速度环与位置保持共同使用。只在
@@ -452,11 +452,11 @@ void CaculateTask(void *pvParameters) {
         if (motor_health.motor_feedback_fault || ControlInputs_HaveTimeout()) {
             landing_was_airborne = false;
             landing_soft_active = false;
-            if (lqr_length_qualified) {
+            if (lqr_startup_qualified) {
                 s_diag_lqr_revoke_reason = fault_bits;
                 ++s_diag_lqr_revoke_count;
             }
-            lqr_length_qualified = false;
+            lqr_startup_qualified = false;
             LqrStartup_Cancel(lqr_switch_now);
             if (motor_health.motor_feedback_fault) {
                 dm_motor_recovery_active = 1U;
@@ -555,7 +555,7 @@ void CaculateTask(void *pvParameters) {
                 pClassicData->IMU_Data.pitch, pClassicData->IMU_Data.roll,
                 pClassicData->Leg_Data.L0_L, pClassicData->Leg_Data.L0_R,
                 pClassicData->States_Data.theta_L, pClassicData->States_Data.theta_R);
-        lqr_length_qualified = startup_cmd.allow_lqr;
+        lqr_startup_qualified = startup_cmd.allow_lqr;
 #if STEP_CLIMB_LEFT_LENGTH_TEST_ENABLE
         StepClimbCommand_t step_cmd = {};
         step_cmd.allow_lqr = !left_length_test_active;
@@ -586,7 +586,7 @@ void CaculateTask(void *pvParameters) {
         const bool stand_up = StandState_IsUp();
 #endif
 
-        // ====== LQR + 腿长 PID + roll 差分补偿（phi PID 当前关闭） ======
+        // ====== LQR 与腿部控制输出 ======
         /* LQR 仅在遥控器开关打开时运行；关闭时清零，避免沿用旧输出。 */
         pClassicData->Contronller_Data.Fw_L = 0.0f;
         pClassicData->Contronller_Data.Fw_R = 0.0f;
@@ -673,8 +673,8 @@ void CaculateTask(void *pvParameters) {
                 (startup_cmd.swing_left_enable || step_cmd.swing_pid_enable);
         const bool swing_right_enable = !LEG_CONTROL_TEST_MODE &&
                 (startup_cmd.swing_right_enable || step_cmd.swing_pid_enable);
-        /* 总使能且已起身，或台阶摆腿/收腿及台架摆腿时叠加腿重力补偿。
-         * 总使能关闭时 ControlTask 向全部电机发送零力矩。 */
+        /* 从自动收腿开始，两侧按当前腿形持续补偿自重。
+         * 补偿是前馈，摆腿 PID 仍由各自的短腿到位条件独立放行。 */
         float gravity_tp_l = 0.0f;
         float gravity_tp_r = 0.0f;
 #if LEG_GRAVITY_COMPENSATION_ENABLE
@@ -684,11 +684,11 @@ void CaculateTask(void *pvParameters) {
                                             pClassicData->States_Data.theta_R);
         }
 #else
-        if (leg_pid_enabled && (stand_up || swing_left_enable)) {
+        if (leg_pid_enabled && (stand_up || startup_holds_length || swing_left_enable)) {
             gravity_tp_l = LegGravity_GetTp(pClassicData->Leg_Data.L0_L,
                                             pClassicData->States_Data.theta_L);
         }
-        if (leg_pid_enabled && (stand_up || swing_right_enable)) {
+        if (leg_pid_enabled && (stand_up || startup_holds_length || swing_right_enable)) {
             gravity_tp_r = LegGravity_GetTp(pClassicData->Leg_Data.L0_R,
                                             pClassicData->States_Data.theta_R);
         }
@@ -852,7 +852,7 @@ void CaculateTask(void *pvParameters) {
                                actual_mdeg < 0 ? '-' : ' ', abs(actual_mdeg) / 1000, abs(actual_mdeg) % 1000);
                 } else
 #endif
-                StepClimb_Data_Print(pClassicData, lqr_enabled, lqr_length_qualified,
+                StepClimb_Data_Print(pClassicData, lqr_enabled, lqr_startup_qualified,
                                      motor_health.motor_feedback_fault, lqr_switch_now,
                                      remote_snapshot.step_climb_enable != 0U, false, landing_soft_active,
                                      timeout_mask, driver_mask);
