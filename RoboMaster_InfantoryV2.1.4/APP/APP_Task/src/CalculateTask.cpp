@@ -215,7 +215,8 @@ static uint32_t s_diag_lqr_revoke_count = 0U;
 
 static void StepClimb_Data_Print(const Classic_Data_t *data, bool lqr_enabled,
                                  bool lqr_qualified, bool motor_fault,
-                                 bool lqr_switch, bool ch6, bool stale, bool landing_soft) {
+                                 bool lqr_switch, bool ch6, bool stale, bool landing_soft,
+                                 uint32_t timeout_mask, uint32_t driver_mask) {
     const bool stand = StandState_IsUp();
     const bool gate = !stale && data->Contronller_Data.total_enable && lqr_enabled && stand &&
             fabsf(data->States_Data.theta_L) < STAND_UP_ENTER_ANGLE_ABS_RAD &&
@@ -258,6 +259,11 @@ static void StepClimb_Data_Print(const Classic_Data_t *data, bool lqr_enabled,
         (int)lroundf((stale ? 0.0f : data->Contronller_Data.Fw_L) * 1000.0f),
         (int)lroundf((stale ? 0.0f : data->Contronller_Data.Fw_R) * 1000.0f),
         (int)lroundf(data->IMU_Data.pitch * 57295.7795f),
+        /* I45~I52：实时超时/驱动故障位图、超时总标志、最近一次反馈故障记录。 */
+        (int)timeout_mask, (int)driver_mask, (int)dm_motor_feedback_timeout_flag,
+        (int)dm_motor_fault_record.count, (int)dm_motor_fault_record.feedback_id,
+        (int)dm_motor_fault_record.motor_id, (int)dm_motor_fault_record.status,
+        (int)dm_motor_fault_record.reason,
     };
     char line[512];
     size_t used = 0;
@@ -477,7 +483,8 @@ void CaculateTask(void *pvParameters) {
             const TickType_t fault_now = xTaskGetTickCount();
             if (fault_now - last_diagnostic_print_tick >= kDiagnosticPrintPeriod) {
                 StepClimb_Data_Print(pClassicData, false, false, motor_health.motor_feedback_fault,
-                                    lqr_switch_now, remote_snapshot.step_climb_enable != 0U, true, false);
+                                    lqr_switch_now, remote_snapshot.step_climb_enable != 0U, true, false,
+                                    timeout_mask, driver_mask);
                 last_diagnostic_print_tick = fault_now;
             }
             xEventGroupSetBits(ControlEventGroup, Calculate_OK_BIT);
@@ -829,7 +836,8 @@ void CaculateTask(void *pvParameters) {
 #endif
                 StepClimb_Data_Print(pClassicData, lqr_enabled, lqr_length_qualified,
                                      motor_health.motor_feedback_fault, lqr_switch_enabled,
-                                     remote_snapshot.step_climb_enable != 0U, false, landing_soft_active);
+                                     remote_snapshot.step_climb_enable != 0U, false, landing_soft_active,
+                                     timeout_mask, driver_mask);
                 // LQR_State_Data_Print(pClassicData);         // LQR 误差 + 轮速 + Fw（震荡定位）
                 // Kalman_Data_Print(pClassicData, cal_dt);  // KF 输入/输出 + K 实际纵向两列
                 last_diagnostic_print_tick = xNow;
