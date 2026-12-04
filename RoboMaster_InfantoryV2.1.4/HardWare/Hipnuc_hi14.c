@@ -102,7 +102,6 @@ static int decode_hipnuc(hi14_t *raw)
     hipnuc_crc16(&crc, raw->buf + CH_HDR_SIZE, raw->len);
     if (crc != U2(raw->buf + (CH_HDR_SIZE-2)))
     {
-        printf("ch checksum error: frame:0x%04X calculated:0x%04X, len:%d\n", (unsigned)U2(raw->buf + CH_HDR_SIZE - 2), (unsigned)crc, raw->len);
         return -1;
     }
 
@@ -141,7 +140,6 @@ int hipnuc_input(hi14_t *raw, uint8_t data)
     {
         if ((raw->len = U2(raw->buf + 2)) != (int)HIPNUC_HI91_PAYLOAD_SIZE)
         {
-            printf("ch length error: len=%d\n", raw->len);
             raw->nbyte = 0;
             return -1;
         }

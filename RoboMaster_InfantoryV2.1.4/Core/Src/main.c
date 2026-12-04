@@ -138,7 +138,6 @@ int main(void)
   /* USER CODE BEGIN 2 */
   HAL_GPIO_WritePin(ClassicPower_GPIO_Port, ClassicPower_Pin, GPIO_PIN_RESET);
   HAL_Delay(2000);
-  uart_print_blocking("初始化开始\r\n");
   // 初始化SBUS环形缓冲区
   SBUS_RingBuffer_Init();
   SCB_InvalidateDCache_by_Addr((void *)rx_buff, BUFF_SIZE);
@@ -149,7 +148,6 @@ int main(void)
   if (huart7.hdmarx != NULL) {
     __HAL_DMA_DISABLE_IT(huart7.hdmarx, DMA_IT_HT);
   }
-  uart_print_blocking("初始化完毕\r\n");
   app_main();
   if (USE_CMSIS_OS) {
   /* USER CODE END 2 */
@@ -166,21 +164,7 @@ int main(void)
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   }
-  uart_print("进入主循环\r\n");
   while (1) {
-    // 从环形缓冲区解析SBUS数据帧
-
-    // 每500ms打印一次通道数据
-    uart_print("CH1:%d, CH2:%d, CH3:%d, CH4:%d, CH5:%d, CH6:%d, CH7:%d, "
-               "CH8:%d,\r\n",
-               SBUS_Data.Channel[0], SBUS_Data.Channel[1], SBUS_Data.Channel[2],
-               SBUS_Data.Channel[3], SBUS_Data.Channel[4], SBUS_Data.Channel[5],
-               SBUS_Data.Channel[6], SBUS_Data.Channel[7]);
-
-    // // 每2秒打印一次环形缓冲区状态
-    // if (debug_cnt++ % 20 == 0) {
-    //   SBUS_Debug_Print(&sbus_ring_buffer);
-    // }
 
     HAL_Delay(10);
     /* USER CODE END WHILE */

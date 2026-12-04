@@ -282,6 +282,26 @@ static void StepClimb_Data_Print(const Classic_Data_t *data, bool lqr_enabled,
     if (!uart_try_print(line, (uint16_t)used)) ++s_diag_uart_dropped;
 }
 
+[[maybe_unused]] static void StepClimbLegLengthTest_Data_Print(
+        const Classic_Data_t *data, float target_m) {
+    /* CSV：左腿目标、左腿实际、右腿实际（mm）。 */
+    uart_print("%d,%d,%d\r\n",
+               (int)lroundf(target_m * 1000.0f),
+               (int)lroundf(data->Leg_Data.L0_L * 1000.0f),
+               (int)lroundf(data->Leg_Data.L0_R * 1000.0f));
+}
+
+[[maybe_unused]] static void StepClimbSwingTest_Data_Print(
+        const Classic_Data_t *data, float target_rad) {
+    /* CSV：后摆目标角、左腿实际角（°）。 */
+    constexpr float kMilliDegreesPerRad = 57295.7795f;
+    const int target_mdeg = (int)lroundf(target_rad * kMilliDegreesPerRad);
+    const int actual_mdeg = (int)lroundf(data->States_Data.theta_L * kMilliDegreesPerRad);
+    uart_print("%c%d.%03d,%c%d.%03d\r\n",
+               target_mdeg < 0 ? '-' : ' ', abs(target_mdeg) / 1000, abs(target_mdeg) % 1000,
+               actual_mdeg < 0 ? '-' : ' ', abs(actual_mdeg) / 1000, abs(actual_mdeg) % 1000);
+}
+
 static void VMC_ConvertLegFeedbackToWorldState(Classic_Data_t *data,
                                                 float cal_dt) {
     /* phi0 是车身系“后摆正”。合成为地面系后 theta_L/R 为“前摆正、
@@ -351,8 +371,8 @@ void CaculateTask(void *pvParameters) {
     Remote_ControlSnapshot_t remote_snapshot = {};
     Motor_ControlSnapshot_t motor_snapshot = {};
     constexpr TickType_t kMotorRecoveryStepPeriod = pdMS_TO_TICKS(1);
-    constexpr TickType_t kDiagnosticPrintPeriod = pdMS_TO_TICKS(10);
-    TickType_t last_diagnostic_print_tick = 0;
+    [[maybe_unused]] constexpr TickType_t kDiagnosticPrintPeriod = pdMS_TO_TICKS(10);
+    [[maybe_unused]] TickType_t last_diagnostic_print_tick = 0;
     bool motor_recovery_started = false;
     uint32_t motor_recovery_index = 0U;
     TickType_t motor_recovery_tick = 0;
@@ -481,13 +501,13 @@ void CaculateTask(void *pvParameters) {
             }
             shaped_target_x_vel = 0.0f;
             ChassisControl_ClearOutputs(pClassicData);
-            const TickType_t fault_now = xTaskGetTickCount();
-            if (fault_now - last_diagnostic_print_tick >= kDiagnosticPrintPeriod) {
-                StepClimb_Data_Print(pClassicData, false, false, motor_health.motor_feedback_fault,
-                                    lqr_switch_now, remote_snapshot.step_climb_enable != 0U, true, false,
-                                    timeout_mask, driver_mask);
-                last_diagnostic_print_tick = fault_now;
-            }
+            // const TickType_t fault_now = xTaskGetTickCount();
+            // if (fault_now - last_diagnostic_print_tick >= kDiagnosticPrintPeriod) {
+            //     StepClimb_Data_Print(pClassicData, false, false, motor_health.motor_feedback_fault,
+            //                          lqr_switch_now, remote_snapshot.step_climb_enable != 0U,
+            //                          true, false, timeout_mask, driver_mask);
+            //     last_diagnostic_print_tick = fault_now;
+            // }
             xEventGroupSetBits(ControlEventGroup, Calculate_OK_BIT);
             vTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(1));
             continue;
@@ -522,6 +542,42 @@ void CaculateTask(void *pvParameters) {
         VMC_UpdateLegFeedback(pClassicData, &vmc_kinematics, cal_dt);
 
         VMC_ConvertLegFeedbackToWorldState(pClassicData, cal_dt);
+#if STARTUP_SWING_SPEED_TEST_ENABLE
+        ChassisControl_ClearOutputs(pClassicData);
+        pClassicData->Contronller_Data.F0_L = 0.0f;
+        pClassicData->Contronller_Data.F0_R = 0.0f;
+        if (remote_snapshot.total_enable != 0U && lqr_switch_now) {
+            /* Channel[3] 已在遥控快照中映射到约 ±4，台架模式只取左摇杆横轴。 */
+            const float target_rate = StartupSwing_TestTargetRate(remote_snapshot.target_y_vel / 4.0f);
+            const float rate_l = pClassicData->States_Data.d_theta_L;
+            if (isfinite(pClassicData->Leg_Data.L0_L) &&
+                isfinite(pClassicData->States_Data.theta_L) && isfinite(rate_l)) {
+                const float gravity_l = LegGravity_GetTp(pClassicData->Leg_Data.L0_L,
+                                                        pClassicData->States_Data.theta_L);
+                pClassicData->Contronller_Data.Tp_L = LEG_SWING_PID_OUTPUT_SIGN *
+                        StartupSwing_TestTorque(target_rate, rate_l);
+                VMC_LimitVirtualPitchTorqueByJointCapacity(
+                        pClassicData, &vmc_kinematics, 0.0f, 0.0f, gravity_l, 0.0f);
+                VMC_MapForceToJointTorques(pClassicData, &vmc_kinematics, 0.0f, 0.0f,
+                        pClassicData->Contronller_Data.Tp_L + gravity_l, 0.0f);
+                VMC_LimitJointTorques(pClassicData);
+                pClassicData->Contronller_Data.T1_R = 0.0f;
+                pClassicData->Contronller_Data.T2_R = 0.0f;
+                const TickType_t now = xTaskGetTickCount();
+                if (now - last_diagnostic_print_tick >= kDiagnosticPrintPeriod) {
+                    /* CSV：左腿目标/实际摆速（mrad/s），左腿总 Tp（mN·m）。 */
+                    uart_print("%d,%d,%d\r\n",
+                               (int)lroundf(target_rate * 1000.0f),
+                               (int)lroundf(rate_l * 1000.0f),
+                               (int)lroundf(pClassicData->Contronller_Data.Tp_L * 1000.0f));
+                    last_diagnostic_print_tick = now;
+                }
+            }
+        }
+        xEventGroupSetBits(ControlEventGroup, Calculate_OK_BIT);
+        vTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(1));
+        continue;
+#endif
         //二阶导腿角加速度使用于离地检测
         
         /* Kalman 的控制输入必须是带方向的前向加速度；accel_h 是幅值，
@@ -810,60 +866,25 @@ void CaculateTask(void *pvParameters) {
 #endif
 #endif
 
-        {
-            /* 原控制周期末尾调试选择：一次只启用一种，避免不同字段混在同一 CSV 流。 */
-            TickType_t xNow = xTaskGetTickCount();
-            if (xNow - last_diagnostic_print_tick >= kDiagnosticPrintPeriod) {
-                /* 调试打印选择（10 ms 一帧，FireWater 纯 CSV，一次只开一个）：
-                 * Motor_Data_Print       - 8 列：四髋电机角度(rad)×4 + 速度(rad/s)×2 + 左右轮速
-                 * LEG_Data_Print         - 10 列：L0_L,L0_R,dL0_L,dL0_R,phi0_L,phi0_R,
-                 *                         rawDphi0_L,rawDphi0_R,kfDphi0_L,kfDphi0_R
-                 *                         （VMC车身系腿角：后摆正，不是地面系 theta）
-                 * LegLengthPID_Data_Print- 7 列：目标腿长,左L0,右L0,左F0,右F0,左纯PID,右纯PID
-                 *                         （腿长环跟踪与输出力）
-                 * IMU_Data_Print         - 12 列：roll,pitch,yaw,droll,dpitch,dyaw,ax,ay,az,accel_v,gimbal_yaw,gimbal_dyaw
-                 *                         （已完成原始HI14轴映射：pitch低头正，yaw左转正）
-                 * State_Data_Print       - 12 列：10 个 LQR 状态 + 左右轮端扭矩指令 (N·m)
-                 * LQR_State_Data_Print   - 14 列：X,dX,yaw,dyaw,thetaL,dthetaL,thetaR,dthetaR,
-                 *                         -pitch,-dpitch,轮速L,轮速R,Fw_L,Fw_R
-                 *                         （LQR 误差 + 双轮原始反馈 + 双轮输出力；诊断速度环用）
-                 * Kalman_Data_Print    - 21 列：KF 实际输入、左右最终 p/v、
-                 *                         平均 p/v、K 实际使用的位置/速度两列；
-                 *                         具体列顺序见 Kalman_Data_Print 注释。
-                 * */
-                // Motor_Data_Print(pClassicData);          // 四髋电机角度/速度 + 左右轮速
-                // LEG_Data_Print(pClassicData);           // 腿长/腿角/腿速
-                // LegLengthPID_Data_Print(pClassicData);   // 腿长PID跟踪
-                // IMU_Data_Print(pClassicData);               // 底盘 IMU 和云台 Yaw
-#if GROUND_DETECTION_ENABLE || GROUND_DETECTION_OBSERVE_ENABLE
-                // GroundDetection_Data_Print(pClassicData, ground_detection_active); // 离地诊断
-#endif
-#if STEP_CLIMB_LEFT_LENGTH_TEST_ENABLE
-                if (left_length_test_active) {
-                    const int target_mm = (int)lroundf(left_length_test_target * 1000.0f);
-                    const int actual_mm = (int)lroundf(pClassicData->Leg_Data.L0_L * 1000.0f);
-                    const int right_mm = (int)lroundf(pClassicData->Leg_Data.L0_R * 1000.0f);
-                    uart_print("%d,%d,%d\r\n", target_mm, actual_mm, right_mm);
-                } else
-#elif STEP_CLIMB_SWING_TEST_ENABLE
-                if (step_cmd.swing_pid_enable) {
-                    const int target_mdeg = (int)lroundf(step_cmd.swing_target_rad * (180000.0f / 3.14159265358979323846f));
-                    const int actual_mdeg = (int)lroundf(pClassicData->States_Data.theta_L * (180000.0f / 3.14159265358979323846f));
-                    uart_print("%c%d.%03d,%c%d.%03d\r\n",
-                               target_mdeg < 0 ? '-' : ' ', abs(target_mdeg) / 1000, abs(target_mdeg) % 1000,
-                               actual_mdeg < 0 ? '-' : ' ', abs(actual_mdeg) / 1000, abs(actual_mdeg) % 1000);
-                } else
-#endif
-                StepClimb_Data_Print(pClassicData, lqr_enabled, lqr_startup_qualified,
-                                     motor_health.motor_feedback_fault, lqr_switch_now,
-                                     remote_snapshot.step_climb_enable != 0U, false, landing_soft_active,
-                                     timeout_mask, driver_mask);
-                // LQR_State_Data_Print(pClassicData);         // LQR 误差 + 轮速 + Fw（震荡定位）
-                // Kalman_Data_Print(pClassicData, cal_dt);  // KF 输入/输出 + K 实际纵向两列
-                last_diagnostic_print_tick = xNow;
-            }
-
-        }
+        /* 周期末尾诊断入口。取消注释时每次只选一种 CSV。 */
+        // const TickType_t now = xTaskGetTickCount();
+        // if (now - last_diagnostic_print_tick >= kDiagnosticPrintPeriod) {
+        //     Motor_Data_Print(pClassicData);        // 四髋电机与轮速，14 列
+        //     LEG_Data_Print(pClassicData);          // 腿长、腿角和导数，10 列
+        //     LegLengthPID_Data_Print(pClassicData); // 腿长跟踪及力输出，7 列
+        //     IMU_Data_Print(pClassicData);          // 底盘 IMU 和云台 Yaw，12 列
+        //     GroundDetection_Data_Print(pClassicData, ground_detection_active); // 15 列
+        //     State_Data_Print(pClassicData);        // 底盘状态和轮端力矩，12 列
+        //     LQR_State_Data_Print(pClassicData);    // LQR 输入输出，17 列
+        //     Kalman_Data_Print(pClassicData, cal_dt); // 轮腿速度估计，21 列
+        //     StepClimbLegLengthTest_Data_Print(pClassicData, left_length_test_target); // 3 列
+        //     StepClimbSwingTest_Data_Print(pClassicData, step_cmd.swing_target_rad); // 2 列
+        //     StepClimb_Data_Print(pClassicData, lqr_enabled, lqr_startup_qualified,
+        //                          motor_health.motor_feedback_fault, lqr_switch_now,
+        //                          remote_snapshot.step_climb_enable != 0U, false, landing_soft_active,
+        //                          timeout_mask, driver_mask); // 综合诊断，53 列
+        //     last_diagnostic_print_tick = now;
+        // }
         /* 拨弹固定速度测试：单位为输出轴 rad/s，直接修改此数值即可。 */
         pClassicData->Contronller_Data.Feeder_Speed_Command_Rad_S = 0.0f;
 

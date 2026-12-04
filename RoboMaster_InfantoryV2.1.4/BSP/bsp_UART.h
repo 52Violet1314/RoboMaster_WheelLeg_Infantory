@@ -57,7 +57,6 @@ void RingBuffer_Clear(RingBuffer_t *rb);
 void SBUS_RingBuffer_Init(void);
 void SBUS_Data_Input(RingBuffer_t *rb, uint8_t *data, uint16_t len);
 uint8_t SBUS_Frame_Parse_From_Buffer(RingBuffer_t *rb, SBUS_Data_t *sbus_data);
-void SBUS_Debug_Print(RingBuffer_t *rb);
 
 // UART utility functions
 void bsp_UART_Init(void);

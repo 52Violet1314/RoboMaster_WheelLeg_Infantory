@@ -73,18 +73,6 @@ void WheelKalman_Update(WheelKalmanFliter_t *kf,
                         float L, float dot_L,
                         float wheel_vel);
 
-/**
- * @brief 打印卡尔曼滤波器状态（浮点值 x10000 缩放为带符号整数）
- *
- * 输出格式: "L z_p z_v x_p x_v\r\n" 或 "R z_p z_v x_p x_v\r\n"
- *   - z_p / z_v: 测量向量 z[0]位置, z[1]速度
- *   - x_p / x_v: 状态向量 x[0]位置, x[1]速度
- *   - 所有值乘以 10000 后转 int 输出，保留 4 位小数精度
- *
- * @param kf   滤波器实例指针
- * @param side 侧标识，'L' 或 'R'
- */
-void WheelKalman_Print(const WheelKalmanFliter_t *kf, char side);
 
 #ifdef __cplusplus
 }

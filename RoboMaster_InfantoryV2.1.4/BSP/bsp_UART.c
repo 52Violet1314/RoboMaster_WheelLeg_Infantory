@@ -226,17 +226,6 @@ uint8_t SBUS_Frame_Parse_From_Buffer(RingBuffer_t *rb, SBUS_Data_t *sbus_data)
   return 1;  // 解析成功
 }
 
-// SBUS调试信息打印
-void SBUS_Debug_Print(RingBuffer_t *rb)
-{
-  uart_print("SBUS Ring Buffer Status:\r\n");
-  uart_print("  Length: %d/%d\r\n", rb->length, SBUS_BUFFER_SIZE);
-  uart_print("  Head: %d, Tail: %d\r\n", rb->head, rb->tail);
-  uart_print("  Overflow: %d\r\n", rb->overflow);
-  uart_print("  Frame Count: %d\r\n", rb->frame_count);
-  uart_print("  Error Count: %d\r\n", rb->error_count);
-}
-
 // DMA 发送完成信号量（在 bsp_UART_Init 中创建，初始为 available）
 static SemaphoreHandle_t uart_dma_done = NULL;
 

@@ -21,8 +21,6 @@
 
 #include "wheel_kalman_fliter.h"
 #include "arm_math.h"
-#include "bsp_UART.h"
-#include <stdlib.h>
 
 
 WheelKalmanFliter_t Wheel_Kalman_L;
@@ -244,23 +242,4 @@ void WheelKalman_Update(WheelKalmanFliter_t *kf,
     kf->P[0][1] = ik00 * p01 + ik01 * p11;
     kf->P[1][0] = ik10 * p00 + ik11 * p10;
     kf->P[1][1] = ik10 * p01 + ik11 * p11;
-}
-
-/* ========== 调试打印 ========== */
-
-#define WK_PRINT_SCALE 10000.0f  /* 精度 0.1mm / 0.1mm/s */
-
-void WheelKalman_Print(const WheelKalmanFliter_t *kf, char side)
-{
-    const int value_milli[4] = {
-        (int)lroundf(kf->z[0] * WK_PRINT_SCALE * 1000.0f),
-        (int)lroundf(kf->z[1] * WK_PRINT_SCALE * 1000.0f),
-        (int)lroundf(kf->x[0] * WK_PRINT_SCALE * 1000.0f),
-        (int)lroundf(kf->x[1] * WK_PRINT_SCALE * 1000.0f),
-    };
-    uart_print("%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d\r\n",
-               value_milli[0] < 0 ? '-' : ' ', abs(value_milli[0]) / 1000, abs(value_milli[0]) % 1000,
-               value_milli[1] < 0 ? '-' : ' ', abs(value_milli[1]) / 1000, abs(value_milli[1]) % 1000,
-               value_milli[2] < 0 ? '-' : ' ', abs(value_milli[2]) / 1000, abs(value_milli[2]) % 1000,
-               value_milli[3] < 0 ? '-' : ' ', abs(value_milli[3]) / 1000, abs(value_milli[3]) % 1000);
 }
