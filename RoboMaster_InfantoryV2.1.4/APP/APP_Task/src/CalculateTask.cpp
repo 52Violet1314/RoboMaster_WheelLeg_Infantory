@@ -669,6 +669,10 @@ void CaculateTask(void *pvParameters) {
         }
         /* LQR 自己负责不经 VMC 的轮端虚拟力 Fw 限幅。 */
         LQR_LimitWheelForces(pClassicData);
+        const bool swing_left_enable = !LEG_CONTROL_TEST_MODE &&
+                (startup_cmd.swing_left_enable || step_cmd.swing_pid_enable);
+        const bool swing_right_enable = !LEG_CONTROL_TEST_MODE &&
+                (startup_cmd.swing_right_enable || step_cmd.swing_pid_enable);
         /* 总使能且已起身，或台阶摆腿/收腿及台架摆腿时叠加腿重力补偿。
          * 总使能关闭时 ControlTask 向全部电机发送零力矩。 */
         float gravity_tp_l = 0.0f;
@@ -680,9 +684,11 @@ void CaculateTask(void *pvParameters) {
                                             pClassicData->States_Data.theta_R);
         }
 #else
-        if (leg_pid_enabled && (stand_up || startup_cmd.swing_pid_enable || step_cmd.swing_pid_enable)) {
+        if (leg_pid_enabled && (stand_up || swing_left_enable)) {
             gravity_tp_l = LegGravity_GetTp(pClassicData->Leg_Data.L0_L,
                                             pClassicData->States_Data.theta_L);
+        }
+        if (leg_pid_enabled && (stand_up || swing_right_enable)) {
             gravity_tp_r = LegGravity_GetTp(pClassicData->Leg_Data.L0_R,
                                             pClassicData->States_Data.theta_R);
         }
@@ -693,7 +699,6 @@ void CaculateTask(void *pvParameters) {
 #if LEG_CONTROL_TEST_MODE
         const bool override_leg_target = false;
         const float override_leg_target_m = 0.0f;
-        const bool swing_pid_enable = false;
         const float swing_error_l_rad = 0.0f;
         const float swing_error_r_rad = 0.0f;
 #else
@@ -707,12 +712,11 @@ void CaculateTask(void *pvParameters) {
         } else if (step_cmd.override_leg_length) {
             override_leg_target_m = step_cmd.leg_length_target_m;
         }
-        const bool swing_pid_enable = startup_cmd.swing_pid_enable || step_cmd.swing_pid_enable;
         constexpr float kTwoPi = 6.283185307179586f;
-        const float swing_error_l_rad = startup_cmd.swing_pid_enable
+        const float swing_error_l_rad = startup_cmd.swing_left_enable
                 ? startup_cmd.swing_error_l_rad
                 : remainderf(step_cmd.swing_target_rad - pClassicData->States_Data.theta_L, kTwoPi);
-        const float swing_error_r_rad = startup_cmd.swing_pid_enable
+        const float swing_error_r_rad = startup_cmd.swing_right_enable
                 ? startup_cmd.swing_error_r_rad
                 : remainderf(step_cmd.swing_target_rad - pClassicData->States_Data.theta_R, kTwoPi);
 #endif
@@ -726,9 +730,8 @@ void CaculateTask(void *pvParameters) {
                           false, 0.0f,
 #endif
                           startup_before_lqr || step_cmd.step_length_pid,
-                          swing_pid_enable,
-                          true,
-                          swing_pid_enable,
+                          swing_left_enable, swing_right_enable,
+                          swing_left_enable || swing_right_enable,
                           swing_error_l_rad, swing_error_r_rad,
                           landing_soft_active ? -GROUND_LANDING_SOFT_OFFSET_M : 0.0f);
 

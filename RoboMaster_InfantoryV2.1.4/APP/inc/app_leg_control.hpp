@@ -36,7 +36,7 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
                        int16_t leg_knob_channel, bool override_leg_target,
                        float override_leg_target_m, bool force_min_leg_target,
                        bool override_left_length, float left_length_target_m, bool step_length_pid,
-                       bool swing_pid_enable, bool swing_right_enable,
+                       bool swing_left_enable, bool swing_right_enable,
                        bool swing_joint_capacity_limit,
                        float swing_error_l_rad, float swing_error_r_rad, float leg_target_offset_m);
 

@@ -4,7 +4,8 @@
 typedef struct {
     bool allow_lqr;
     bool hold_short_length;
-    bool swing_pid_enable;
+    bool swing_left_enable;
+    bool swing_right_enable;
     float leg_length_target_m;
     float swing_error_l_rad;
     float swing_error_r_rad;
