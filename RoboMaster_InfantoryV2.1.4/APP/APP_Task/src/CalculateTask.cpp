@@ -33,6 +33,7 @@
 #include "app_vmc.hpp"
 #include "app_leg_control.hpp"
 #include "app_lqr_startup.hpp"
+#include "app_startup_swing.hpp"
 #include "app_step_climb_demo.hpp"
 #include "app_stand_state.hpp"
 #include "app_chassis_position_hold.hpp"
@@ -669,12 +670,9 @@ void CaculateTask(void *pvParameters) {
         }
         /* LQR 自己负责不经 VMC 的轮端虚拟力 Fw 限幅。 */
         LQR_LimitWheelForces(pClassicData);
-        const bool swing_left_enable = !LEG_CONTROL_TEST_MODE &&
-                (startup_cmd.swing_left_enable || step_cmd.swing_pid_enable);
-        const bool swing_right_enable = !LEG_CONTROL_TEST_MODE &&
-                (startup_cmd.swing_right_enable || step_cmd.swing_pid_enable);
+        const bool step_swing_enable = !LEG_CONTROL_TEST_MODE && step_cmd.swing_pid_enable;
         /* 从自动收腿开始，两侧按当前腿形持续补偿自重。
-         * 补偿是前馈，摆腿 PID 仍由各自的短腿到位条件独立放行。 */
+         * 补偿是前馈，起身摆腿速度环仍由各自的短腿到位条件独立放行。 */
         float gravity_tp_l = 0.0f;
         float gravity_tp_r = 0.0f;
 #if LEG_GRAVITY_COMPENSATION_ENABLE
@@ -684,11 +682,11 @@ void CaculateTask(void *pvParameters) {
                                             pClassicData->States_Data.theta_R);
         }
 #else
-        if (leg_pid_enabled && (stand_up || startup_holds_length || swing_left_enable)) {
+        if (leg_pid_enabled && (stand_up || startup_holds_length || step_swing_enable)) {
             gravity_tp_l = LegGravity_GetTp(pClassicData->Leg_Data.L0_L,
                                             pClassicData->States_Data.theta_L);
         }
-        if (leg_pid_enabled && (stand_up || startup_holds_length || swing_right_enable)) {
+        if (leg_pid_enabled && (stand_up || startup_holds_length || step_swing_enable)) {
             gravity_tp_r = LegGravity_GetTp(pClassicData->Leg_Data.L0_R,
                                             pClassicData->States_Data.theta_R);
         }
@@ -713,12 +711,10 @@ void CaculateTask(void *pvParameters) {
             override_leg_target_m = step_cmd.leg_length_target_m;
         }
         constexpr float kTwoPi = 6.283185307179586f;
-        const float swing_error_l_rad = startup_cmd.swing_left_enable
-                ? startup_cmd.swing_error_l_rad
-                : remainderf(step_cmd.swing_target_rad - pClassicData->States_Data.theta_L, kTwoPi);
-        const float swing_error_r_rad = startup_cmd.swing_right_enable
-                ? startup_cmd.swing_error_r_rad
-                : remainderf(step_cmd.swing_target_rad - pClassicData->States_Data.theta_R, kTwoPi);
+        const float swing_error_l_rad =
+                remainderf(step_cmd.swing_target_rad - pClassicData->States_Data.theta_L, kTwoPi);
+        const float swing_error_r_rad =
+                remainderf(step_cmd.swing_target_rad - pClassicData->States_Data.theta_R, kTwoPi);
 #endif
         LegControl_Update(pClassicData, cal_dt, stand_up, leg_pid_enabled, lqr_enabled,
                           airborne_control_active,
@@ -730,10 +726,16 @@ void CaculateTask(void *pvParameters) {
                           false, 0.0f,
 #endif
                           startup_before_lqr || step_cmd.step_length_pid,
-                          swing_left_enable, swing_right_enable,
-                          swing_left_enable || swing_right_enable,
+                          step_swing_enable, step_swing_enable, step_swing_enable,
                           swing_error_l_rad, swing_error_r_rad,
                           landing_soft_active ? -GROUND_LANDING_SOFT_OFFSET_M : 0.0f);
+
+        pClassicData->Contronller_Data.Tp_L += LEG_SWING_PID_OUTPUT_SIGN * StartupSwing_CalculateTorque(
+                leg_pid_enabled && startup_cmd.swing_left_enable, startup_cmd.swing_error_l_rad,
+                pClassicData->States_Data.d_theta_L);
+        pClassicData->Contronller_Data.Tp_R += LEG_SWING_PID_OUTPUT_SIGN * StartupSwing_CalculateTorque(
+                leg_pid_enabled && startup_cmd.swing_right_enable, startup_cmd.swing_error_r_rad,
+                pClassicData->States_Data.d_theta_R);
 
         /* 以当前腿形的雅可比、F0 和重力补偿计算 Tp 可用范围，保证任一
          * 髋关节不因 Tp 而超过额定 20 Nm。 */
