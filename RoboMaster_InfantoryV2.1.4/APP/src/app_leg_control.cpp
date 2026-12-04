@@ -63,7 +63,7 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
                        bool override_left_length, float left_length_target_m, bool step_length_pid,
                        bool swing_pid_enable, bool swing_right_enable,
                        bool swing_joint_capacity_limit,
-                       float swing_target_rad, float leg_target_offset_m) {
+                       float swing_error_l_rad, float swing_error_r_rad, float leg_target_offset_m) {
     float spring_preload_f0_l = 0.0f;
     float spring_preload_f0_r = 0.0f;
 #if LEG_CONTROL_TEST_MODE
@@ -237,13 +237,13 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
     if (!LEG_CONTROL_TEST_MODE && swing_pid_enable && leg_pid_enabled) {
         const float swing_output_limit = swing_joint_capacity_limit
                 ? INFINITY : LEG_SWING_PID_OUTPUT_LIMIT_NM;
-        const float tp_l = PID_Angle_Float_Measurement_Dt(&leg_swing_pid_l, swing_target_rad,
-                pClassicData->States_Data.theta_L, LEG_SWING_PID_I_OUTPUT_LIMIT_NM,
+        const float tp_l = PID_Max_Float_Measurement_Dt(&leg_swing_pid_l, swing_error_l_rad,
+                0.0f, LEG_SWING_PID_I_OUTPUT_LIMIT_NM,
                 swing_output_limit, dt, pClassicData->States_Data.d_theta_L);
         pClassicData->Contronller_Data.Tp_L += LEG_SWING_PID_OUTPUT_SIGN * tp_l;
         if (swing_right_enable) {
-            const float tp_r = PID_Angle_Float_Measurement_Dt(&leg_swing_pid_r, swing_target_rad,
-                    pClassicData->States_Data.theta_R, LEG_SWING_PID_I_OUTPUT_LIMIT_NM,
+            const float tp_r = PID_Max_Float_Measurement_Dt(&leg_swing_pid_r, swing_error_r_rad,
+                    0.0f, LEG_SWING_PID_I_OUTPUT_LIMIT_NM,
                     swing_output_limit, dt, pClassicData->States_Data.d_theta_R);
             pClassicData->Contronller_Data.Tp_R += LEG_SWING_PID_OUTPUT_SIGN * tp_r;
         } else {
@@ -251,7 +251,14 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
             leg_swing_pid_r.Last_Error = 0.0f;
             leg_swing_pid_r.Last_Dout = 0.0f;
         }
-    } else { leg_swing_pid_l.Err_Int = 0.0f; leg_swing_pid_r.Err_Int = 0.0f; }
+    } else {
+        leg_swing_pid_l.Err_Int = 0.0f;
+        leg_swing_pid_l.Last_Error = 0.0f;
+        leg_swing_pid_l.Last_Dout = 0.0f;
+        leg_swing_pid_r.Err_Int = 0.0f;
+        leg_swing_pid_r.Last_Error = 0.0f;
+        leg_swing_pid_r.Last_Dout = 0.0f;
+    }
 
     if (!leg_pid_enabled) {
         /* 总使能关闭时不保留任何腿向力输出。

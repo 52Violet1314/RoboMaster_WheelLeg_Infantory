@@ -29,7 +29,7 @@
 #define LEG_SWING_PID_OUTPUT_SIGN          -1.0f
 
 /* 腿长旋钮映射、气弹簧补偿、roll 差分和腿长 PID 的统一入口。
- * 起身状态机仍由 CalculateTask 维护；本模块只使用其本轮判定结果。 */
+ * 摆腿输入为上层选定路径后给出的左右角度误差。 */
 void LegControl_Init(void);
 void LegControl_Update(Classic_Data_t *pClassicData, float dt,
                        bool stand_up, bool leg_pid_enabled, bool lqr_enabled, bool airborne,
@@ -38,7 +38,7 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
                        bool override_left_length, float left_length_target_m, bool step_length_pid,
                        bool swing_pid_enable, bool swing_right_enable,
                        bool swing_joint_capacity_limit,
-                       float swing_target_rad, float leg_target_offset_m);
+                       float swing_error_l_rad, float swing_error_r_rad, float leg_target_offset_m);
 
 /* 获取本轮纯腿长 PID 输出（N）：不含弹簧、固定 +10 N、roll 等补偿。 */
 void LegControl_GetLengthPidForce(float *left_n, float *right_n);

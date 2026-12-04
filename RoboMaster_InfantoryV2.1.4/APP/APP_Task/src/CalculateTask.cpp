@@ -32,6 +32,7 @@
 #include "app_K_value.hpp"
 #include "app_vmc.hpp"
 #include "app_leg_control.hpp"
+#include "app_lqr_startup.hpp"
 #include "app_step_climb_demo.hpp"
 #include "app_stand_state.hpp"
 #include "app_chassis_position_hold.hpp"
@@ -46,6 +47,7 @@ float theta_L_ref = 0.0f; // 由左右各自腿长目标表实时更新，默认
 float theta_R_ref = 0.0f; // 由左右各自腿长目标表实时更新，默认 0 rad
 
 static constexpr float kStateDerivativeFilterAlpha = 0.2f;
+
 
 /* 仅限制速度绝对值增大的过程；减小绝对速度（含回零）立即进入 LQR 制动。
  * 换向时先直接减速到零，再从零按相同加速度限制建立反向速度。 */
@@ -314,13 +316,12 @@ static void VMC_ConvertLegFeedbackToWorldState(Classic_Data_t *data,
 }
 
 void CaculateTask(void *pvParameters) {
-    constexpr float kLqrEnableMaxLegLengthM = 0.200f;
-    bool lqr_switch_previous = false;
     bool lqr_length_qualified = false;
     VMC_Kinematics_t vmc_kinematics;
     Classic_Data_t *pClassicData = (Classic_Data_t *) pvParameters;
     LegControl_Init();
     StandState_Init();
+    LqrStartup_Init();
     StepClimb_Init();
     ChassisMotors_InitAndSendZero();
 #if HI14_APPLY_URFR24_ON_BOOT
@@ -393,8 +394,6 @@ void CaculateTask(void *pvParameters) {
         pClassicData->Target_Data.gyro_mode_enable = remote_snapshot.gyro_mode_enable;
         pClassicData->Contronller_Data.total_enable = remote_snapshot.total_enable;
         const bool lqr_switch_now = remote_snapshot.lqr_enable != 0U;
-        const bool lqr_switch_rising = lqr_switch_now && !lqr_switch_previous;
-        lqr_switch_previous = lqr_switch_now;
         if (!lqr_switch_now || pClassicData->Contronller_Data.total_enable == 0U) {
             if (lqr_length_qualified) {
                 s_diag_lqr_revoke_reason = (!lqr_switch_now ? 8U : 0U) |
@@ -458,6 +457,7 @@ void CaculateTask(void *pvParameters) {
                 ++s_diag_lqr_revoke_count;
             }
             lqr_length_qualified = false;
+            LqrStartup_Cancel(lqr_switch_now);
             if (motor_health.motor_feedback_fault) {
                 dm_motor_recovery_active = 1U;
                 const TickType_t now = xTaskGetTickCount();
@@ -543,21 +543,20 @@ void CaculateTask(void *pvParameters) {
                           pClassicData->States_Data.theta_L,
                           pClassicData->States_Data.theta_R);
         const bool total_enable = (remote_snapshot.total_enable != 0U);
-        const bool lqr_switch_enabled = (remote_snapshot.lqr_enable != 0U);
-        /* 仅开关上升沿检查实际腿长；不合格时须关闭开关后重新使能。 */
-        if (lqr_switch_rising && total_enable &&
-            isfinite(pClassicData->Leg_Data.L0_L) &&
-            isfinite(pClassicData->Leg_Data.L0_R) &&
-            pClassicData->Leg_Data.L0_L > 0.0f &&
-            pClassicData->Leg_Data.L0_R > 0.0f &&
-            pClassicData->Leg_Data.L0_L < kLqrEnableMaxLegLengthM &&
-            pClassicData->Leg_Data.L0_R < kLqrEnableMaxLegLengthM) {
-            lqr_length_qualified = true;
-        }
 #if STEP_CLIMB_LEFT_LENGTH_TEST_ENABLE
         const bool left_length_test_active = remote_snapshot.step_climb_enable && total_enable;
         const float left_length_test_target = 0.340f - 0.200f *
                 fminf(fmaxf(remote_snapshot.target_y_vel / 4.0f, 0.0f), 1.0f);
+#else
+        constexpr bool left_length_test_active = false;
+#endif
+        const LqrStartupCommand_t startup_cmd = LqrStartup_Update(
+                cal_dt, lqr_switch_now, total_enable && !LEG_CONTROL_TEST_MODE && !left_length_test_active,
+                pClassicData->IMU_Data.pitch, pClassicData->IMU_Data.roll,
+                pClassicData->Leg_Data.L0_L, pClassicData->Leg_Data.L0_R,
+                pClassicData->States_Data.theta_L, pClassicData->States_Data.theta_R);
+        lqr_length_qualified = startup_cmd.allow_lqr;
+#if STEP_CLIMB_LEFT_LENGTH_TEST_ENABLE
         StepClimbCommand_t step_cmd = {};
         step_cmd.allow_lqr = !left_length_test_active;
         step_cmd.force_not_up = left_length_test_active;
@@ -565,7 +564,7 @@ void CaculateTask(void *pvParameters) {
         const bool step_detection_enabled = (remote_snapshot.step_climb_enable != 0U);
         const StepClimbCommand_t step_cmd = StepClimb_Update(
                 cal_dt, step_detection_enabled, total_enable,
-                lqr_switch_enabled && lqr_length_qualified,
+                startup_cmd.allow_lqr && !startup_cmd.hold_short_length,
                 StandState_IsUp(),
                 pClassicData->Leg_Data.L0_L, pClassicData->Leg_Data.L0_R,
                 pClassicData->States_Data.theta_L, pClassicData->States_Data.theta_R,
@@ -576,7 +575,9 @@ void CaculateTask(void *pvParameters) {
         StepClimbCommand_t step_cmd = {};
         step_cmd.allow_lqr = true;
 #endif
-        if (step_cmd.force_not_up) {
+        const bool startup_holds_length = startup_cmd.hold_short_length;
+        const bool startup_before_lqr = startup_holds_length && !startup_cmd.allow_lqr;
+        if (startup_before_lqr || step_cmd.force_not_up) {
             StandState_ForceNotUp();
         }
 #if LEG_CONTROL_TEST_MODE
@@ -596,10 +597,12 @@ void CaculateTask(void *pvParameters) {
         theta_L_ref = LegAngleTarget_GetTheta(pClassicData->Leg_Data.L0_L);
         theta_R_ref = LegAngleTarget_GetTheta(pClassicData->Leg_Data.L0_R);
 
-        const bool lqr_enabled = !LEG_CONTROL_TEST_MODE && lqr_switch_enabled &&
-                                 lqr_length_qualified &&
-                                 step_cmd.allow_lqr;
-        const bool leg_pid_enabled = total_enable;
+        const bool lqr_enabled = lqr_switch_now && startup_cmd.allow_lqr && step_cmd.allow_lqr;
+        /* CH7 关闭时旋钮直接控制腿长。CH7 打开后，等待姿态门限或起身被
+         * 拦截时不给腿输出，防止旋钮在起身尚未获准时驱动腿。 */
+        const bool leg_pid_enabled = total_enable &&
+                (!lqr_switch_now || startup_holds_length || startup_cmd.allow_lqr ||
+                 LEG_CONTROL_TEST_MODE || left_length_test_active);
 #if GROUND_DETECTION_ENABLE || GROUND_DETECTION_OBSERVE_ENABLE
         /* 离地检测只在正常起身工作角内运行。角度仅作为运行门限；真正的
          * 离地判据仍是左右腿各自的法向力 Fn 及原有连续确认时间。 */
@@ -677,7 +680,7 @@ void CaculateTask(void *pvParameters) {
                                             pClassicData->States_Data.theta_R);
         }
 #else
-        if (leg_pid_enabled && (stand_up || step_cmd.swing_pid_enable)) {
+        if (leg_pid_enabled && (stand_up || startup_cmd.swing_pid_enable || step_cmd.swing_pid_enable)) {
             gravity_tp_l = LegGravity_GetTp(pClassicData->Leg_Data.L0_L,
                                             pClassicData->States_Data.theta_L);
             gravity_tp_r = LegGravity_GetTp(pClassicData->Leg_Data.L0_R,
@@ -686,35 +689,47 @@ void CaculateTask(void *pvParameters) {
 #endif
 #endif
 
+        const bool hold_leg_target = startup_holds_length || step_cmd.override_leg_length;
 #if LEG_CONTROL_TEST_MODE
         const bool override_leg_target = false;
         const float override_leg_target_m = 0.0f;
         const bool swing_pid_enable = false;
-        const float swing_target_rad = 0.0f;
+        const float swing_error_l_rad = 0.0f;
+        const float swing_error_r_rad = 0.0f;
 #else
         /* 离地是并行控制覆盖：不关闭 LQR 或任何补偿，只将腿长目标设为
          * 0.340 m。该状态来自上一拍在起身工作角内完成确认的 Fn 结果。 */
         const bool override_leg_target =
-                airborne_control_active || step_cmd.override_leg_length;
-        const float override_leg_target_m = step_cmd.override_leg_length
-                ? step_cmd.leg_length_target_m : GROUND_DETECTION_LEG_TARGET_M;
-        const bool swing_pid_enable = step_cmd.swing_pid_enable;
-        const float swing_target_rad = step_cmd.swing_target_rad;
+                airborne_control_active || hold_leg_target;
+        float override_leg_target_m = GROUND_DETECTION_LEG_TARGET_M;
+        if (startup_holds_length) {
+            override_leg_target_m = startup_cmd.leg_length_target_m;
+        } else if (step_cmd.override_leg_length) {
+            override_leg_target_m = step_cmd.leg_length_target_m;
+        }
+        const bool swing_pid_enable = startup_cmd.swing_pid_enable || step_cmd.swing_pid_enable;
+        constexpr float kTwoPi = 6.283185307179586f;
+        const float swing_error_l_rad = startup_cmd.swing_pid_enable
+                ? startup_cmd.swing_error_l_rad
+                : remainderf(step_cmd.swing_target_rad - pClassicData->States_Data.theta_L, kTwoPi);
+        const float swing_error_r_rad = startup_cmd.swing_pid_enable
+                ? startup_cmd.swing_error_r_rad
+                : remainderf(step_cmd.swing_target_rad - pClassicData->States_Data.theta_R, kTwoPi);
 #endif
         LegControl_Update(pClassicData, cal_dt, stand_up, leg_pid_enabled, lqr_enabled,
                           airborne_control_active,
                           remote_snapshot.leg_length_channel,
-                          override_leg_target, override_leg_target_m, step_cmd.override_leg_length,
+                          override_leg_target, override_leg_target_m, hold_leg_target,
 #if STEP_CLIMB_LEFT_LENGTH_TEST_ENABLE
                           left_length_test_active, left_length_test_target,
 #else
                           false, 0.0f,
 #endif
-                          step_cmd.step_length_pid,
+                          startup_before_lqr || step_cmd.step_length_pid,
                           swing_pid_enable,
                           true,
-                          step_cmd.swing_pid_enable,
-                          swing_target_rad,
+                          swing_pid_enable,
+                          swing_error_l_rad, swing_error_r_rad,
                           landing_soft_active ? -GROUND_LANDING_SOFT_OFFSET_M : 0.0f);
 
         /* 以当前腿形的雅可比、F0 和重力补偿计算 Tp 可用范围，保证任一
@@ -827,7 +842,7 @@ void CaculateTask(void *pvParameters) {
                 } else
 #elif STEP_CLIMB_SWING_TEST_ENABLE
                 if (step_cmd.swing_pid_enable) {
-                    const int target_mdeg = (int)lroundf(swing_target_rad * (180000.0f / 3.14159265358979323846f));
+                    const int target_mdeg = (int)lroundf(step_cmd.swing_target_rad * (180000.0f / 3.14159265358979323846f));
                     const int actual_mdeg = (int)lroundf(pClassicData->States_Data.theta_L * (180000.0f / 3.14159265358979323846f));
                     uart_print("%c%d.%03d,%c%d.%03d\r\n",
                                target_mdeg < 0 ? '-' : ' ', abs(target_mdeg) / 1000, abs(target_mdeg) % 1000,
@@ -835,7 +850,7 @@ void CaculateTask(void *pvParameters) {
                 } else
 #endif
                 StepClimb_Data_Print(pClassicData, lqr_enabled, lqr_length_qualified,
-                                     motor_health.motor_feedback_fault, lqr_switch_enabled,
+                                     motor_health.motor_feedback_fault, lqr_switch_now,
                                      remote_snapshot.step_climb_enable != 0U, false, landing_soft_active,
                                      timeout_mask, driver_mask);
                 // LQR_State_Data_Print(pClassicData);         // LQR 误差 + 轮速 + Fw（震荡定位）
