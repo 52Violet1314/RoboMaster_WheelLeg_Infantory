@@ -63,7 +63,7 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
                        bool override_left_length, float left_length_target_m, bool step_length_pid,
                        bool swing_left_enable, bool swing_right_enable,
                        bool swing_joint_capacity_limit,
-                       float swing_error_l_rad, float swing_error_r_rad, float leg_target_offset_m) {
+                       float swing_target_rad, float leg_target_offset_m) {
     float spring_preload_f0_l = 0.0f;
     float spring_preload_f0_r = 0.0f;
 #if LEG_CONTROL_TEST_MODE
@@ -237,10 +237,10 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
     const float swing_output_limit = swing_joint_capacity_limit
             ? INFINITY : LEG_SWING_PID_OUTPUT_LIMIT_NM;
     const auto swing_torque = [&](Float_PID_Typedef &pid, bool enabled,
-                                  float error_rad, float rate_rad_s) {
+                                  float angle_rad, float rate_rad_s) {
         if (!LEG_CONTROL_TEST_MODE && leg_pid_enabled && enabled) {
-            return LEG_SWING_PID_OUTPUT_SIGN * PID_Max_Float_Measurement_Dt(
-                    &pid, error_rad, 0.0f, LEG_SWING_PID_I_OUTPUT_LIMIT_NM,
+            return LEG_SWING_PID_OUTPUT_SIGN * PID_Angle_Float_Measurement_Dt(
+                    &pid, swing_target_rad, angle_rad, LEG_SWING_PID_I_OUTPUT_LIMIT_NM,
                     swing_output_limit, dt, rate_rad_s);
         }
         pid.Err_Int = 0.0f;
@@ -249,9 +249,11 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
         return 0.0f;
     };
     pClassicData->Contronller_Data.Tp_L += swing_torque(
-            leg_swing_pid_l, swing_left_enable, swing_error_l_rad, pClassicData->States_Data.d_theta_L);
+            leg_swing_pid_l, swing_left_enable, pClassicData->States_Data.theta_L,
+            pClassicData->States_Data.d_theta_L);
     pClassicData->Contronller_Data.Tp_R += swing_torque(
-            leg_swing_pid_r, swing_right_enable, swing_error_r_rad, pClassicData->States_Data.d_theta_R);
+            leg_swing_pid_r, swing_right_enable, pClassicData->States_Data.theta_R,
+            pClassicData->States_Data.d_theta_R);
 
     if (!leg_pid_enabled) {
         /* 总使能关闭时不保留任何腿向力输出。

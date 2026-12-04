@@ -1,4 +1,5 @@
 #include "app_startup_swing.hpp"
+#include "app_leg_control.hpp"
 #include <cmath>
 
 namespace {
@@ -19,13 +20,13 @@ float ClampSymmetric(float value, float limit) {
 #endif
 }
 
-float StartupSwing_CalculateTorque(bool enabled, float remaining_rad, float angular_rate_rad_s) {
+float StartupSwing_CalculateTp(bool enabled, float remaining_rad, float angular_rate_rad_s) {
     if (!enabled || !std::isfinite(remaining_rad) || !std::isfinite(angular_rate_rad_s)) {
         return 0.0f;
     }
     const float target_rate_rad_s = std::fmax(-kMaxSpeedRadS,
             std::fmin(kMaxSpeedRadS, kAngleKpPerS * remaining_rad));
-    return kSpeedKpNmPerRadS * (target_rate_rad_s - angular_rate_rad_s);
+    return LEG_SWING_PID_OUTPUT_SIGN * (kSpeedKpNmPerRadS * (target_rate_rad_s - angular_rate_rad_s));
 }
 
 #if STARTUP_SWING_SPEED_TEST_ENABLE
@@ -36,9 +37,9 @@ float StartupSwing_TestTargetRate(float normalized_stick) {
     return std::copysign(kTestMaxSpeedRadS * travel / (1.0f - kTestStickDeadband), stick);
 }
 
-float StartupSwing_TestTorque(float target_rate_rad_s, float angular_rate_rad_s) {
+float StartupSwing_TestTp(float target_rate_rad_s, float angular_rate_rad_s) {
     if (!std::isfinite(target_rate_rad_s) || !std::isfinite(angular_rate_rad_s)) return 0.0f;
     /* 初始只用 P，Ki 和 Kd 为零。关节力矩限幅由 VMC 统一处理。 */
-    return kTestSpeedKpNmPerRadS * (target_rate_rad_s - angular_rate_rad_s);
+    return LEG_SWING_PID_OUTPUT_SIGN * (kTestSpeedKpNmPerRadS * (target_rate_rad_s - angular_rate_rad_s));
 }
 #endif

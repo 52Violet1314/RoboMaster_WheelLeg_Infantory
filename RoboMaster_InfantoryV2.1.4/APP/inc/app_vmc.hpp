@@ -24,6 +24,9 @@ typedef struct {
 void VMC_UpdateLegFeedback(Classic_Data_t *data,
                            VMC_Kinematics_t *kinematics, float dt);
 
+/* 从车身系腿反馈和 IMU 换算地面系腿角、角速度、角加速度。 */
+void VMC_ConvertLegFeedbackToWorldState(Classic_Data_t *data, float dt);
+
 /* F0/Tp 已完成全部补偿与控制后调用：只映射为四路髋关节力矩。 */
 void VMC_MapForceToJointTorques(Classic_Data_t *data,
                                 const VMC_Kinematics_t *kinematics,

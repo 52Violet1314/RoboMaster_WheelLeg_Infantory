@@ -91,6 +91,42 @@ void VMC_UpdateLegFeedback(Classic_Data_t *data,
     }
 }
 
+void VMC_ConvertLegFeedbackToWorldState(Classic_Data_t *data,
+                                        float cal_dt) {
+    constexpr float kStateDerivativeFilterAlpha = 0.2f;
+    /* phi0 是车身系“后摆正”。合成为地面系后 theta_L/R 为“前摆正、
+     * 后摆负”，进入 LQR 时再由调用处按 current - reference 构造误差。 */
+    /* 地面系角度统一归一化，避免 phi0 跨越 atan2 边界时在后摆处跳变。 */
+    constexpr float kTwoPi = 6.283185307179586f;
+    data->States_Data.theta_L = remainderf(
+            1.5708f - data->Leg_Data.phi_0_L - data->IMU_Data.pitch, kTwoPi);
+    data->States_Data.d_theta_L = -data->Leg_Data.delta_phi_0_L -
+                                  data->IMU_Data.delta_pitch;
+    data->States_Data.theta_R = remainderf(
+            1.5708f - data->Leg_Data.phi_0_R - data->IMU_Data.pitch, kTwoPi);
+    data->States_Data.d_theta_R = -data->Leg_Data.delta_phi_0_R -
+                                  data->IMU_Data.delta_pitch;
+    data->States_Data.theta = data->IMU_Data.pitch;
+    data->States_Data.d_theta = data->IMU_Data.delta_pitch;
+
+    /* theta_L / theta_R 二阶导：后向差分 + 一阶低通，使用定时器 dt。 */
+    const float inv_dt = 1.0f / cal_dt;
+    const float raw_dd_theta_L =
+            (data->States_Data.d_theta_L - data->States_Data.d_last_d_theta_L) * inv_dt;
+    data->States_Data.dd_theta_L =
+            kStateDerivativeFilterAlpha * raw_dd_theta_L +
+            (1.0f - kStateDerivativeFilterAlpha) * data->States_Data.dd_theta_L;
+    data->States_Data.d_last_d_theta_L = data->States_Data.d_theta_L;
+
+    const float raw_dd_theta_R =
+            (data->States_Data.d_theta_R - data->States_Data.d_last_d_theta_R) * inv_dt;
+    data->States_Data.dd_theta_R =
+            kStateDerivativeFilterAlpha * raw_dd_theta_R +
+            (1.0f - kStateDerivativeFilterAlpha) * data->States_Data.dd_theta_R;
+    data->States_Data.d_last_d_theta_R = data->States_Data.d_theta_R;
+}
+
+
 void VMC_MapForceToJointTorques(Classic_Data_t *data,
                                 const VMC_Kinematics_t *kinematics,
                                 float F0L, float F0R, float TpL, float TpR) {

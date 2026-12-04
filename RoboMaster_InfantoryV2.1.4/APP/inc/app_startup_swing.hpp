@@ -6,12 +6,12 @@
 #define STARTUP_SWING_SPEED_TEST_ENABLE 0
 #endif
 
-/* 起身专用摆腿力矩（N·m），正值沿地面系腿角增大方向。 */
-float StartupSwing_CalculateTorque(bool enabled, float remaining_rad, float angular_rate_rad_s);
+/* 起身专用摆腿输出，返回 VMC 坐标下的 Tp（N·m）。 */
+float StartupSwing_CalculateTp(bool enabled, float remaining_rad, float angular_rate_rad_s);
 
 #if STARTUP_SWING_SPEED_TEST_ENABLE
 float StartupSwing_TestTargetRate(float normalized_stick);
-float StartupSwing_TestTorque(float target_rate_rad_s, float angular_rate_rad_s);
+float StartupSwing_TestTp(float target_rate_rad_s, float angular_rate_rad_s);
 #endif
 
 #endif

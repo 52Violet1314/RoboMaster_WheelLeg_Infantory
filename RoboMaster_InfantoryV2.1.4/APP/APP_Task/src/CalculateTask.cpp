@@ -47,8 +47,6 @@ float d_theta_R_ref = 0.0f; // 期望右腿角速度
 float theta_L_ref = 0.0f; // 由左右各自腿长目标表实时更新，默认 0 rad
 float theta_R_ref = 0.0f; // 由左右各自腿长目标表实时更新，默认 0 rad
 
-static constexpr float kStateDerivativeFilterAlpha = 0.2f;
-
 
 /* 仅限制速度绝对值增大的过程；减小绝对速度（含回零）立即进入 LQR 制动。
  * 换向时先直接减速到零，再从零按相同加速度限制建立反向速度。 */
@@ -73,11 +71,6 @@ static void ControlHealth_Data_Print(bool imu_snapshot_updated,
                                      bool motor_feedback_fault,
                                      bool hip_driver_fault,
                                      const Motor_ControlSnapshot_t &motor_snapshot);
-
-/* VMC 正运动学输出的车身系虚拟腿角（后摆正）与 IMU pitch（低头正）
- * 合成为 LQR 使用的地面系腿状态（前摆正、后摆负）。 */
-static void VMC_ConvertLegFeedbackToWorldState(Classic_Data_t *data,
-                                                float cal_dt);
 
 static float Chassis_RateLimitRemoteXVelocity(float requested_velocity_m_s,
                                                float previous_velocity_m_s,
@@ -302,40 +295,6 @@ static void StepClimb_Data_Print(const Classic_Data_t *data, bool lqr_enabled,
                actual_mdeg < 0 ? '-' : ' ', abs(actual_mdeg) / 1000, abs(actual_mdeg) % 1000);
 }
 
-static void VMC_ConvertLegFeedbackToWorldState(Classic_Data_t *data,
-                                                float cal_dt) {
-    /* phi0 是车身系“后摆正”。合成为地面系后 theta_L/R 为“前摆正、
-     * 后摆负”，进入 LQR 时再由调用处按 current - reference 构造误差。 */
-    /* 地面系角度统一归一化，避免 phi0 跨越 atan2 边界时在后摆处跳变。 */
-    constexpr float kTwoPi = 6.283185307179586f;
-    data->States_Data.theta_L = remainderf(
-            1.5708f - data->Leg_Data.phi_0_L - data->IMU_Data.pitch, kTwoPi);
-    data->States_Data.d_theta_L = -data->Leg_Data.delta_phi_0_L -
-                                  data->IMU_Data.delta_pitch;
-    data->States_Data.theta_R = remainderf(
-            1.5708f - data->Leg_Data.phi_0_R - data->IMU_Data.pitch, kTwoPi);
-    data->States_Data.d_theta_R = -data->Leg_Data.delta_phi_0_R -
-                                  data->IMU_Data.delta_pitch;
-    data->States_Data.theta = data->IMU_Data.pitch;
-    data->States_Data.d_theta = data->IMU_Data.delta_pitch;
-
-    /* theta_L / theta_R 二阶导：后向差分 + 一阶低通，使用定时器 dt。 */
-    const float inv_dt = 1.0f / cal_dt;
-    const float raw_dd_theta_L =
-            (data->States_Data.d_theta_L - data->States_Data.d_last_d_theta_L) * inv_dt;
-    data->States_Data.dd_theta_L =
-            kStateDerivativeFilterAlpha * raw_dd_theta_L +
-            (1.0f - kStateDerivativeFilterAlpha) * data->States_Data.dd_theta_L;
-    data->States_Data.d_last_d_theta_L = data->States_Data.d_theta_L;
-
-    const float raw_dd_theta_R =
-            (data->States_Data.d_theta_R - data->States_Data.d_last_d_theta_R) * inv_dt;
-    data->States_Data.dd_theta_R =
-            kStateDerivativeFilterAlpha * raw_dd_theta_R +
-            (1.0f - kStateDerivativeFilterAlpha) * data->States_Data.dd_theta_R;
-    data->States_Data.d_last_d_theta_R = data->States_Data.d_theta_R;
-}
-
 void CaculateTask(void *pvParameters) {
     bool lqr_startup_qualified = false;
     VMC_Kinematics_t vmc_kinematics;
@@ -554,8 +513,7 @@ void CaculateTask(void *pvParameters) {
                 isfinite(pClassicData->States_Data.theta_L) && isfinite(rate_l)) {
                 const float gravity_l = LegGravity_GetTp(pClassicData->Leg_Data.L0_L,
                                                         pClassicData->States_Data.theta_L);
-                pClassicData->Contronller_Data.Tp_L = LEG_SWING_PID_OUTPUT_SIGN *
-                        StartupSwing_TestTorque(target_rate, rate_l);
+                pClassicData->Contronller_Data.Tp_L = StartupSwing_TestTp(target_rate, rate_l);
                 VMC_LimitVirtualPitchTorqueByJointCapacity(
                         pClassicData, &vmc_kinematics, 0.0f, 0.0f, gravity_l, 0.0f);
                 VMC_MapForceToJointTorques(pClassicData, &vmc_kinematics, 0.0f, 0.0f,
@@ -753,8 +711,6 @@ void CaculateTask(void *pvParameters) {
 #if LEG_CONTROL_TEST_MODE
         const bool override_leg_target = false;
         const float override_leg_target_m = 0.0f;
-        const float swing_error_l_rad = 0.0f;
-        const float swing_error_r_rad = 0.0f;
 #else
         /* 离地是并行控制覆盖：不关闭 LQR 或任何补偿，只将腿长目标设为
          * 0.340 m。该状态来自上一拍在起身工作角内完成确认的 Fn 结果。 */
@@ -766,11 +722,6 @@ void CaculateTask(void *pvParameters) {
         } else if (step_cmd.override_leg_length) {
             override_leg_target_m = step_cmd.leg_length_target_m;
         }
-        constexpr float kTwoPi = 6.283185307179586f;
-        const float swing_error_l_rad =
-                remainderf(step_cmd.swing_target_rad - pClassicData->States_Data.theta_L, kTwoPi);
-        const float swing_error_r_rad =
-                remainderf(step_cmd.swing_target_rad - pClassicData->States_Data.theta_R, kTwoPi);
 #endif
         LegControl_Update(pClassicData, cal_dt, stand_up, leg_pid_enabled, lqr_enabled,
                           airborne_control_active,
@@ -783,13 +734,13 @@ void CaculateTask(void *pvParameters) {
 #endif
                           startup_before_lqr || step_cmd.step_length_pid,
                           step_swing_enable, step_swing_enable, step_swing_enable,
-                          swing_error_l_rad, swing_error_r_rad,
+                          step_cmd.swing_target_rad,
                           landing_soft_active ? -GROUND_LANDING_SOFT_OFFSET_M : 0.0f);
 
-        pClassicData->Contronller_Data.Tp_L += LEG_SWING_PID_OUTPUT_SIGN * StartupSwing_CalculateTorque(
+        pClassicData->Contronller_Data.Tp_L += StartupSwing_CalculateTp(
                 leg_pid_enabled && startup_cmd.swing_left_enable, startup_cmd.swing_error_l_rad,
                 pClassicData->States_Data.d_theta_L);
-        pClassicData->Contronller_Data.Tp_R += LEG_SWING_PID_OUTPUT_SIGN * StartupSwing_CalculateTorque(
+        pClassicData->Contronller_Data.Tp_R += StartupSwing_CalculateTp(
                 leg_pid_enabled && startup_cmd.swing_right_enable, startup_cmd.swing_error_r_rad,
                 pClassicData->States_Data.d_theta_R);
 
