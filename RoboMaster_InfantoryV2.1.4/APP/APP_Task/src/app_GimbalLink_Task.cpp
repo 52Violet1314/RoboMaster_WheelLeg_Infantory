@@ -87,7 +87,7 @@ void app_GimbalLink_Task(void *pvParameters) {
             uint8_t data[GIMBAL_LINK_FRAME_SIZE];
             /* 底盘遥控 yaw 与左转为正的 IMU 方向相反。Pitch 暂沿用摇杆符号。 */
             GimbalLink_EncodeRemote(-remote.target_yaw_vel, remote.target_gimbal_pitch_vel,
-                                    enabled, sequence, data);
+                                    enabled, remote.autoaim_requested != 0U, sequence, data);
             if (fdcanx_send_data(&hfdcan3, GIMBAL_LINK_REMOTE_ID, data, sizeof(data)) == 0U) {
                 ++sequence;
             }

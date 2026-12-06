@@ -25,7 +25,9 @@ typedef struct {
 extern "C" {
 #endif
 
-void GimbalLink_EncodeRemote(float yaw_rate, float pitch_rate, bool enabled,
+/* CH9总使能、CH8视觉请求；通道编号沿用零基Channel下标。
+ * 字节1为0x18加bit0使能、bit1视觉请求；失能时清请求与两轴速度。 */
+void GimbalLink_EncodeRemote(float yaw_rate, float pitch_rate, bool enabled, bool autoaim_requested,
                             uint8_t sequence, uint8_t data[8]);
 bool GimbalLink_DecodeYaw(const uint8_t data[8], GimbalYaw_Data_t *yaw);
 bool GimbalLink_DecodeChassis(const uint8_t data[8], GimbalChassisCommand_t *command);

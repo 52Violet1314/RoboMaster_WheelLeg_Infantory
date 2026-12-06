@@ -22,14 +22,14 @@ static float DecodeFloat(const uint8_t data[4]) {
     return value;
 }
 
-void GimbalLink_EncodeRemote(float yaw_rate, float pitch_rate, bool enabled,
+void GimbalLink_EncodeRemote(float yaw_rate, float pitch_rate, bool enabled, bool autoaim_requested,
                             uint8_t sequence, uint8_t data[8]) {
     /* 失能或非法输入统一发送失能零速帧。 */
     enabled = enabled && isfinite(yaw_rate) && isfinite(pitch_rate) &&
               yaw_rate >= -32.768f && yaw_rate <= 32.767f &&
               pitch_rate >= -32.768f && pitch_rate <= 32.767f;
     data[0] = sequence;
-    data[1] = enabled ? 0x19U : 0x18U;
+    data[1] = enabled ? (autoaim_requested ? 0x1BU : 0x19U) : 0x18U;
     EncodeRate(enabled ? yaw_rate : 0.0f, data + 2);
     EncodeRate(enabled ? pitch_rate : 0.0f, data + 4);
     data[6] = 0U;

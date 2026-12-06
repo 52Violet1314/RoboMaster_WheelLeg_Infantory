@@ -37,6 +37,7 @@ static void Remote_ParseControlSnapshot(Remote_ControlSnapshot_t *snapshot,
     snapshot->lqr_enable = (sbus->Channel[7] > 100) ? 1U : 0U;
     snapshot->gyro_mode_enable = (sbus->Channel[8] > 100) ? 1U : 0U;
     snapshot->total_enable = (sbus->Channel[9] >= 100) ? 1U : 0U;
+    snapshot->autoaim_requested = (sbus->Channel[8] > 100) ? 1U : 0U;
 }
 
 void app_Remote_Task(void *pvParameters) {

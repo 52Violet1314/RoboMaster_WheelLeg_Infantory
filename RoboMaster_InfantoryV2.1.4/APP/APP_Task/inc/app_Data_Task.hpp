@@ -68,6 +68,7 @@ typedef struct {
     uint8_t lqr_enable;               // CH7
     uint8_t gyro_mode_enable;         // CH8，预留
     uint8_t total_enable;             // CH9
+    uint8_t autoaim_requested;        // CH8：云台视觉请求，由总使能约束
 } Remote_ControlSnapshot_t;
 
 #define MOTOR_CONTROL_SNAPSHOT_COUNT 8U
