@@ -14,12 +14,6 @@ hi14_t Hipnuc_HI14;
 uint8_t hi14_dma_rx_buf[UART_RX_BUF_SIZE]
     __attribute__((aligned(32), section(".sram4")));
 
-/* ─── 处理缓冲区：仅在 CPU 域使用，可放在 DTCM ─── */
-uint8_t hi14_uart_rx_buf[UART_RX_BUF_SIZE];
-
-/* ISR 与主循环共享 */
-uint16_t hi14_rx_size = 0;
-
 /* The driver file for decoding HiPNUC protocol, DO NOT MODIFTY*/
 
 /* HiPNUC protocol constants */
@@ -28,8 +22,10 @@ uint16_t hi14_rx_size = 0;
 #define CH_HDR_SIZE             (0x06)              /* CHAOHE protocol header size */
 
 
-/* new HiPNUC standard packet */
+/* Current HI14 configuration outputs one fixed HI91 packet:
+ * 6-byte protocol header + 76-byte HI91 payload. */
 #define HIPNUC_ID_HI91        (0x91)
+#define HIPNUC_HI91_PAYLOAD_SIZE (76U)
 
 #ifndef D2R
 #define D2R (0.0174532925199433F)
@@ -86,25 +82,14 @@ static uint64_t U8(uint8_t *p)
 /* parse the payload of a frame and feed into data section */
 static int parse_data(hi14_t *raw)
 {
-    int ofs = 0;
     uint8_t *p = &raw->buf[CH_HDR_SIZE];
-    
-    /* ignore all previous data */
-    raw->hi14data.tag = 0;
 
-    while (ofs < raw->len)
-    {
-        switch (p[ofs])
-        {
-        case HIPNUC_ID_HI91:
-            memcpy(&raw->hi14data, p + ofs, sizeof(hi14_data_t));
-            ofs += sizeof(hi14_data_t);
-            break;
-        default:
-            ofs++;
-            break;
-        }
+    if ((raw->len != (int)HIPNUC_HI91_PAYLOAD_SIZE) ||
+        (p[0] != HIPNUC_ID_HI91)) {
+        return 0;
     }
+
+    memcpy(&raw->hi14data, p, sizeof(hi14_data_t));
     return 1;
 }
 
@@ -117,7 +102,6 @@ static int decode_hipnuc(hi14_t *raw)
     hipnuc_crc16(&crc, raw->buf + CH_HDR_SIZE, raw->len);
     if (crc != U2(raw->buf + (CH_HDR_SIZE-2)))
     {
-        printf("ch checksum error: frame:0x%04X calculated:0x%04X, len:%d\n", (unsigned)U2(raw->buf + CH_HDR_SIZE - 2), (unsigned)crc, raw->len);
         return -1;
     }
 
@@ -154,9 +138,8 @@ int hipnuc_input(hi14_t *raw, uint8_t data)
 
     if (raw->nbyte == CH_HDR_SIZE)
     {
-        if ((raw->len = U2(raw->buf + 2)) > (HIPNUC_MAX_RAW_SIZE - CH_HDR_SIZE))
+        if ((raw->len = U2(raw->buf + 2)) != (int)HIPNUC_HI91_PAYLOAD_SIZE)
         {
-            printf("ch length error: len=%d\n", raw->len);
             raw->nbyte = 0;
             return -1;
         }
@@ -172,58 +155,6 @@ int hipnuc_input(hi14_t *raw, uint8_t data)
     return decode_hipnuc(raw);
 }
 
-
-/**
- * @brief    Convert packet to string, only dump parts of data
- *
- * @param    raw is struct of decoder
- * @param    buf is the log string buffer, make sure buf is larger than 256
- * @param    buf_size is the size of the log buffer
- * @return   Number of characters written to the buffer
- */
-int hipnuc_dump_packet(hi14_t *raw, char *buf, size_t buf_size)
-{
-    int written = 0;
-    int ret;
-
-    /* dump 0x91 packet */
-    if(raw->hi14data.tag == HIPNUC_ID_HI91)
-    {
-        /* Format:
-         * system_time: ms
-         * acc: m/s²
-         * gyr: deg/s
-         * mag: uT
-         * pitch/roll/yaw: deg
-         * quat: w,x,y,z
-         * air_pressure: Pa
-         */
-        ret = snprintf(buf + written, buf_size - written,
-            "{\n"
-            "  \"type\": \"hi14data\",\n"
-            "  \"main_status\": [0x%X],\n"
-            "  \"system_time\": %lu,\n"
-            "  \"acc\": [%.3f, %.3f, %.3f],\n"
-            "  \"gyr\": [%.3f, %.3f, %.3f],\n"
-            "  \"mag\": [%.3f, %.3f, %.3f],\n"
-            "  \"pitch\": %.2f,\n"
-            "  \"roll\": %.2f,\n"
-            "  \"yaw\": %.2f,\n"
-            "  \"quat\": [%.3f, %.3f, %.3f, %.3f],\n"
-            "  \"air_pressure\": %.1f\n"
-            "}\n",
-            (unsigned)raw->hi14data.main_status,
-            (unsigned long)raw->hi14data.system_time,
-            raw->hi14data.acc[0]*GRAVITY, raw->hi14data.acc[1]*GRAVITY, raw->hi14data.acc[2]*GRAVITY,
-            raw->hi14data.gyr[0], raw->hi14data.gyr[1], raw->hi14data.gyr[2],
-            raw->hi14data.mag[0], raw->hi14data.mag[1], raw->hi14data.mag[2],
-            raw->hi14data.pitch, raw->hi14data.roll, raw->hi14data.yaw,
-            raw->hi14data.quat[0], raw->hi14data.quat[1], raw->hi14data.quat[2], raw->hi14data.quat[3],
-            raw->hi14data.air_pressure);
-    }
-    if (ret > 0) written += ret;
-    return written;
-}
 
 /**
  * @brief    Calculate HiPNUC CRC16

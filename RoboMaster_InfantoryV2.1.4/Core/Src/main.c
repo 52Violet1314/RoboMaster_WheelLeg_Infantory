@@ -32,15 +32,12 @@
 #include "event_groups.h"
 #include "task.h"
 #include "../BSP/bsp_UART.h"
-#include "BMI088driver.h"
-#include "DMIMU.h"
 #include "FreeRTOS.h"
 #include "WS2812.h"
 #include "app_Task.hpp"
-#include "app_ins_cal.h"
 #include "app_main.hpp"
 #include "bsp_fdcan.h"
-#include "BoardLinkTask.hpp"
+#include "bsp_Interrupt.h"
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -134,34 +131,23 @@ int main(void)
   MX_FDCAN2_Init();
   MX_FDCAN3_Init();
   MX_USART1_UART_Init();
-  MX_USART2_UART_Init();
   MX_UART5_Init();
-  MX_TIM12_Init();
-  MX_USART3_UART_Init();
-  MX_TIM3_Init();
   MX_TIM5_Init();
-  MX_SPI2_Init();
   MX_SPI6_Init();
   MX_UART7_Init();
   /* USER CODE BEGIN 2 */
   HAL_GPIO_WritePin(ClassicPower_GPIO_Port, ClassicPower_Pin, GPIO_PIN_RESET);
   HAL_Delay(2000);
-  uart_print_blocking("初始化开始\r\n");
   // 初始化SBUS环形缓冲区
   SBUS_RingBuffer_Init();
-  SCB_InvalidateDCache_by_Addr((void *)rx_buff, BUFF_SIZE * 2);
-  // IMU_Init(0x22, 0x33, &hfdcan3, &imu);
-  // HAL_TIM_Base_Start_IT(&htim3);
+  SCB_InvalidateDCache_by_Addr((void *)rx_buff, BUFF_SIZE);
   // TIM5以1MHx计数
   HAL_TIM_Base_Start(&htim5);
-#ifdef USE_HIPNUC_HI14
   memset(&Hipnuc_HI14, 0, sizeof(Hipnuc_HI14));
   HAL_UARTEx_ReceiveToIdle_DMA(&huart7, hi14_dma_rx_buf, UART_RX_BUF_SIZE);
-#else
-   INS_Init();
-  while (BMI088_init() != BMI088_NO_ERROR);
-#endif
-  uart_print_blocking("初始化完毕\r\n");
+  if (huart7.hdmarx != NULL) {
+    __HAL_DMA_DISABLE_IT(huart7.hdmarx, DMA_IT_HT);
+  }
   app_main();
   if (USE_CMSIS_OS) {
   /* USER CODE END 2 */
@@ -178,22 +164,7 @@ int main(void)
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   }
-  uart_print("进入主循环\r\n");
-  uint32_t debug_cnt = 0;
   while (1) {
-    // 从环形缓冲区解析SBUS数据帧
-
-    // 每500ms打印一次通道数据
-    uart_print("CH1:%d, CH2:%d, CH3:%d, CH4:%d, CH5:%d, CH6:%d, CH7:%d, "
-               "CH8:%d,\r\n",
-               SBUS_Data.Channel[0], SBUS_Data.Channel[1], SBUS_Data.Channel[2],
-               SBUS_Data.Channel[3], SBUS_Data.Channel[4], SBUS_Data.Channel[5],
-               SBUS_Data.Channel[6], SBUS_Data.Channel[7]);
-
-    // // 每2秒打印一次环形缓冲区状态
-    // if (debug_cnt++ % 20 == 0) {
-    //   SBUS_Debug_Print(&sbus_ring_buffer);
-    // }
 
     HAL_Delay(10);
     /* USER CODE END WHILE */
@@ -288,74 +259,6 @@ void PeriphCommonClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
-void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size) {
-  
-  if (huart->Instance == UART5) {
-    SCB_InvalidateDCache_by_Addr((void *)rx_buff, Size);
-    SBUS_Data_Input(&sbus_ring_buffer, rx_buff, Size);
-    SCB_CleanDCache_by_Addr((void *)rx_buff, BUFF_SIZE * 2);
-    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-    xEventGroupSetBitsFromISR(DataGroup, SBUS_DATA_READY_BIT, &xHigherPriorityTaskWoken);
-    if(xHigherPriorityTaskWoken == pdTRUE)
-    {
-      portYIELD();
-    }
-    HAL_UARTEx_ReceiveToIdle_DMA(&huart5, rx_buff, BUFF_SIZE * 2);
-  }
-   if (huart->Instance == UART7)
-   {
-    if(Size == 0)
-     return;
-    
-    /* 1. 作废 D-Cache — DMA 写入物理 RAM，CPU Cache 可能过期 */
-    SCB_InvalidateDCache_by_Addr(
-        (uint32_t *)hi14_dma_rx_buf,
-        (Size + 31) & ~31u);
-
-    /* 2. 拷贝到 CPU 专用处理缓冲区 */
-    memcpy(hi14_uart_rx_buf, hi14_dma_rx_buf, Size);
-    hi14_rx_size = Size;
-    HAL_UARTEx_ReceiveToIdle_DMA(&huart7, hi14_dma_rx_buf, UART_RX_BUF_SIZE);
-    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-    vTaskNotifyGiveFromISR(INS_TaskHandle, &xHigherPriorityTaskWoken);
-   portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
-   }
-  if (huart->Instance == USART3)
-  {
-    HAL_UART_RxEventTypeTypeDef event = HAL_UARTEx_GetRxEventType(huart);
-    if (Size > 0U && (event == HAL_UART_RXEVENT_IDLE ||
-                      event == HAL_UART_RXEVENT_TC))
-    {
-      SCB_InvalidateDCache_by_Addr((uint32_t *)BoardLink_DmaRxBuffer,
-                                    (Size + 31U) & ~31U);
-      BoardLink_OnRx(BoardLink_DmaRxBuffer, Size);
-      BoardLink_RestartRx();
-    }
-  }
-       
-}
-
-void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
-  if (huart->Instance == UART5) {
-    SCB_InvalidateDCache_by_Addr((void *)rx_buff, BUFF_SIZE * 2);
-    HAL_UARTEx_ReceiveToIdle_DMA(&huart5, rx_buff, BUFF_SIZE * 2);
-    memset(rx_buff, 0, BUFF_SIZE);
-    SCB_CleanDCache_by_Addr((void *)rx_buff, BUFF_SIZE * 2);
-  }
-   if (huart->Instance == UART7)
-    {
-        SCB_InvalidateDCache_by_Addr(
-            (uint32_t *)hi14_dma_rx_buf,
-            (UART_RX_BUF_SIZE + 31) & ~31u);
-        /* 错误恢复：重新启动 DMA 接收 */
-        HAL_UARTEx_ReceiveToIdle_DMA(&huart7, hi14_dma_rx_buf, UART_RX_BUF_SIZE);
-    }
-  if (huart->Instance == USART3)
-  {
-    BoardLink_RestartRx();
-  }
-
-}
 /* USER CODE END 4 */
 
  /* MPU Configuration */
@@ -397,42 +300,7 @@ void MPU_Config(void)
   */
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
-  static uint8_t CheckTimes = 0;
   /* USER CODE BEGIN Callback 0 */
-  if (htim->Instance == TIM3) {
-    // IMU_RequestEuler(&imu);
-  DM_8009P1.CheckTimes++;
-  DM_8009P2.CheckTimes++;
-  DM_8009P3.CheckTimes++;
-  DM_8009P4.CheckTimes++;
-  DM_3519L.CheckTimes++;
-  DM_3519R.CheckTimes++;
-  if(DM_8009P1.CheckTimes >= 100)
-  {
-    DM_8009P1.Enable_Flag = 0;
-  }
-  if(DM_8009P2.CheckTimes >= 100)
-  {
-    DM_8009P2.Enable_Flag = 0;
-  }
-  if(DM_8009P3.CheckTimes >= 100)
-  {
-    DM_8009P3.Enable_Flag = 0;
-  }
-  if(DM_8009P4.CheckTimes >= 100)
-  {
-    DM_8009P4.Enable_Flag = 0;
-  }
-  if(DM_3519L.CheckTimes >= 100)
-  {
-    DM_3519L.Enable_Flag = 0;
-  }
-  if(DM_3519R.CheckTimes >= 100)
-  {
-    DM_3519R.Enable_Flag = 0;
-  }
-    //  uart_print("TIM3 Period Elapsed\r\n");
-  }
   /* USER CODE END Callback 0 */
   if (htim->Instance == TIM2)
   {

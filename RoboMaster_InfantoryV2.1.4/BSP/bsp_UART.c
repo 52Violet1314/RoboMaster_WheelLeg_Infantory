@@ -189,10 +189,17 @@ uint8_t SBUS_Frame_Parse_From_Buffer(RingBuffer_t *rb, SBUS_Data_t *sbus_data)
     return 0;
   }
 
-  if (temp_buffer[23] == 0x0C)
+  /* SBUS has no CRC.  Its frame-lost and failsafe bits are therefore part of
+   * the frame-validity check: never overwrite the last valid command with a
+   * flagged frame. */
+  if ((temp_buffer[23] & SBUS_FLAG_INVALID_MASK) != 0U)
+  {
     sbus_data->SBUS_Status = Data_Error;
-  else
-    sbus_data->SBUS_Status = Data_Ok;
+    rb->error_count++;
+    return 0;
+  }
+
+  sbus_data->SBUS_Status = Data_Ok;
 
   sbus_data->Channel[0] = (((temp_buffer[1] | temp_buffer[2] << 8) & 0x07FF) - 1024);
   sbus_data->Channel[1] = (((temp_buffer[2] >> 3 | temp_buffer[3] << 5) & 0x07FF) - 1024);
@@ -219,71 +226,13 @@ uint8_t SBUS_Frame_Parse_From_Buffer(RingBuffer_t *rb, SBUS_Data_t *sbus_data)
   return 1;  // 解析成功
 }
 
-// SBUS调试信息打印
-void SBUS_Debug_Print(RingBuffer_t *rb)
-{
-  uart_print("SBUS Ring Buffer Status:\r\n");
-  uart_print("  Length: %d/%d\r\n", rb->length, SBUS_BUFFER_SIZE);
-  uart_print("  Head: %d, Tail: %d\r\n", rb->head, rb->tail);
-  uart_print("  Overflow: %d\r\n", rb->overflow);
-  uart_print("  Frame Count: %d\r\n", rb->frame_count);
-  uart_print("  Error Count: %d\r\n", rb->error_count);
-}
-
-// 原始SBUS数据帧解析函数（保持兼容）
-void sbus_frame_parse(SBUS_Data_t *sbus_data, uint8_t* rx_buff) {
-  if ((rx_buff[0] != SBUS_HEAD) || (rx_buff[24] != SBUS_END))
-    return;
-
-  if (rx_buff[23] == 0x0C)
-    sbus_data->SBUS_Status = Data_Error;
-  else
-    sbus_data->SBUS_Status = Data_Ok;
-
-  sbus_data->Channel[0] = 
-      ((rx_buff[1] | rx_buff[2] << 8) & 0x07FF);
-  sbus_data->Channel[1] = 
-      ((rx_buff[2] >> 3 | rx_buff[3] << 5) & 0x07FF);
-  sbus_data->Channel[2] = ((rx_buff[3] >> 6 | rx_buff[4] << 2 | 
-                            rx_buff[5] << 10) & 
-                           0x07FF);
-  sbus_data->Channel[3] = 
-      ((rx_buff[5] >> 1 | rx_buff[6] << 7) & 0x07FF);
-  sbus_data->Channel[4] = 
-      ((rx_buff[6] >> 4 | rx_buff[7] << 4) & 0x07FF);
-  sbus_data->Channel[5] = ((rx_buff[7] >> 7 | rx_buff[8] << 1 | 
-                            rx_buff[9] << 9) & 
-                           0x07FF);
-  sbus_data->Channel[6] = 
-      ((rx_buff[9] >> 2 | rx_buff[10] << 6) & 0x07FF);
-  sbus_data->Channel[7] = 
-      ((rx_buff[10] >> 5 | rx_buff[11] << 3) & 0x07FF);
-  sbus_data->Channel[8] = 
-      ((rx_buff[12] | rx_buff[13] << 8) & 0x07FF);
-  sbus_data->Channel[9] = 
-      ((rx_buff[13] >> 3 | rx_buff[14] << 5) & 0x07FF);
-  sbus_data->Channel[10] = ((rx_buff[14] >> 6 | rx_buff[15] << 2 | 
-                            rx_buff[16] << 10) & 
-                           0x07FF);
-  sbus_data->Channel[11] = 
-      ((rx_buff[16] >> 1 | rx_buff[17] << 7) & 0x07FF);
-  sbus_data->Channel[12] = 
-      ((rx_buff[17] >> 4 | rx_buff[18] << 4) & 0x07FF);
-  sbus_data->Channel[13] = ((rx_buff[18] >> 7 | rx_buff[19] << 1 | 
-                            rx_buff[20] << 9) & 
-                           0x07FF);
-  sbus_data->Channel[14] = 
-      ((rx_buff[20] >> 2 | rx_buff[21] << 6) & 0x07FF);
-  sbus_data->Channel[15] = 
-      ((rx_buff[21] >> 5 | rx_buff[22] << 3) & 0x07FF);
-}
-
 // DMA 发送完成信号量（在 bsp_UART_Init 中创建，初始为 available）
 static SemaphoreHandle_t uart_dma_done = NULL;
 
 // DMA 双缓冲（放在 SRAM4/RAM_D1，DTCM DMA 不可达）
 static char uart_dma_buf[2][UART_BUFFER_SIZE]
     __attribute__((aligned(32), section(".sram4")));
+static uint8_t uart_dma_buf_idx = 0;
 
 void bsp_UART_Init(void) {
   uart_dma_done = xSemaphoreCreateBinary();
@@ -302,15 +251,14 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart) {
 // UART打印函数（DMA 方式 + 双缓冲 + 信号量同步）
 // H7 DMA TX 流程：DMA TC 中断搬运完 → UART TC 中断发完最后一字节 → 回调
 void uart_print(const char *fmt, ...) {
-  static uint8_t buf_idx = 0;
 
   // 等待上一次 DMA 传输完成（调度器启动前 sem=NULL，跳过）
   if (uart_dma_done != NULL) {
     xSemaphoreTake(uart_dma_done, pdMS_TO_TICKS(20));
   }
 
-  buf_idx ^= 1;
-  char *buf = uart_dma_buf[buf_idx];
+  uart_dma_buf_idx ^= 1;
+  char *buf = uart_dma_buf[uart_dma_buf_idx];
 
   va_list args;
   va_start(args, fmt);
@@ -322,6 +270,21 @@ void uart_print(const char *fmt, ...) {
     SCB_CleanDCache_by_Addr((uint32_t *)buf, (len + 31) & ~31);
     HAL_UART_Transmit_DMA(&huart1, (uint8_t *)buf, len);
   }
+}
+
+int uart_try_print(const char *data, uint16_t len) {
+  if (data == NULL || len == 0U || len >= UART_BUFFER_SIZE || uart_dma_done == NULL)
+    return 0;
+  if (xSemaphoreTake(uart_dma_done, 0) != pdTRUE) return 0;
+  uart_dma_buf_idx ^= 1;
+  char *buf = uart_dma_buf[uart_dma_buf_idx];
+  memcpy(buf, data, len);
+  SCB_CleanDCache_by_Addr((uint32_t *)buf, (len + 31U) & ~31U);
+  if (HAL_UART_Transmit_DMA(&huart1, (uint8_t *)buf, len) != HAL_OK) {
+    xSemaphoreGive(uart_dma_done);
+    return 0;
+  }
+  return 1;
 }
 
 // 阻塞式打印：轮询 HAL_UART_Transmit，不依赖 DMA / RTOS 原语

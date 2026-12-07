@@ -1,3 +1,5 @@
 build
 mx.scratch
 !.settings
+.vscode/launch.json
+.vscode/tasks.json

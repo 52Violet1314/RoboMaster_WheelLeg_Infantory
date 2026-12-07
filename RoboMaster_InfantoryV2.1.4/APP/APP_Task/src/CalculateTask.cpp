@@ -1,15 +1,15 @@
 #include "CalculateTask.hpp"
 #include "ControlTask.hpp"
-#include "DMIMU.h"
+#include "app_INSTask.hpp"
 #include "FreeRTOS.h"
-#include "PID.h"
 #include "POWER.h"
 #include "Power.h"
 #include "SBUS.h"
 #include "WS2812.h"
 #include "app_Task.hpp"
 #include "app_Data_Task.hpp"
-#include "app_ins_cal.h"
+#include "app_leg_angle_target.hpp"
+#include "app_leg_gravity_compensation.hpp"
 #include "app_motor.h"
 #include "arm_math.h"
 #include "bsp_UART.h"
@@ -23,49 +23,35 @@
 #include "tim.h"
 #include "usart.h"
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <stdint.h>
 #include <type_traits>
 #include "wheel_kalman_fliter.h"
 #include "Ground_clearance_detection.h"
 #include "app_K_value.hpp"
+#include "app_vmc.hpp"
+#include "app_leg_control.hpp"
+#include "app_lqr_startup.hpp"
+#include "app_startup_swing.hpp"
+#include "app_step_climb_demo.hpp"
+#include "app_stand_state.hpp"
+#include "app_chassis_position_hold.hpp"
+#include "app_chassis_yaw_state.hpp"
 
 // 定义参考值（根据实际需求调整）
-float X_pos_ref = 0.0f; // 期望位置
-float d_X_ref = 0.0f; // 期望速度
 float theta_ref = 0.0f; // 期望整体角度
-float d_yaw_ref = 0.0f; // 期望整体角速度
-float yaw_ref = 0.0f; // 期望整体角速度
 float d_theta_ref = 0.0f; // 期望整体角速度
 float d_theta_L_ref = 0.0f; // 期望左腿角速度
 float d_theta_R_ref = 0.0f; // 期望右腿角速度
-float theta_L_ref = 0.0f; // 期望左腿角度
-float theta_R_ref = 0.0f; // 期望右腿角度
+float theta_L_ref = 0.0f; // 由左右各自腿长目标表实时更新，默认 0 rad
+float theta_R_ref = 0.0f; // 由左右各自腿长目标表实时更新，默认 0 rad
 
-/* 腿长力闭环：L0 由四连杆正运动学计算得到，PID 输出为腿向力修正量。 */
-static Float_PID_Typedef leg_length_pid_l;
-static Float_PID_Typedef leg_length_pid_r;
-static Float_PID_Typedef leg_phi_pid_l;
-static Float_PID_Typedef leg_phi_pid_r;
 
-bool StandUp_Flag = true;
-
-typedef enum
-{
-    StandState_Up,
-    StandState_NotUp,
-} StandState_t;
-
-uint8_t ControlState = 0;
-
-#define a 0.2f // 一阶低通滤波
-
-int task_time = 0;
-int last_task_time = 0;
-int Calculate_time;
-
-void VMC_Calculate(Classic_Data_t *data, float F0L, float F0R, float TpL,
-                   float TpR, float dt);
+/* 仅限制速度绝对值增大的过程；减小绝对速度（含回零）立即进入 LQR 制动。
+ * 换向时先直接减速到零，再从零按相同加速度限制建立反向速度。 */
+static constexpr bool kRemoteXVelocityAccelLimitEnabled = true;
+static constexpr float kRemoteXVelocityAccelLimitMps2 = 1.0f;
 
 float angle_to_rad(float degrees);
 
@@ -73,576 +59,789 @@ void LEG_Data_Print(Classic_Data_t *pClassicData);
 
 void Motor_Data_Print(Classic_Data_t *pClassicData);
 
-void Control_Data_Print(Classic_Data_t *pClassicData);
-
 void IMU_Data_Print(Classic_Data_t *pClassicData);
+static void GroundDetection_Data_Print(const Classic_Data_t *data, bool active);
 
 void State_Data_Print(Classic_Data_t *pClassicData);
 
-void Classic_Data_Update(Classic_Data_t *pClassicData);
+/* 健康诊断：放在安全早退之前，只打印状态，不参与放行或输出决策。 */
+static void ControlHealth_Data_Print(bool imu_snapshot_updated,
+                                     bool remote_snapshot_updated,
+                                     bool motor_snapshot_updated,
+                                     bool motor_feedback_fault,
+                                     bool hip_driver_fault,
+                                     const Motor_ControlSnapshot_t &motor_snapshot);
 
-void IMU_Temp_Control(float Target_Temp);
+static float Chassis_RateLimitRemoteXVelocity(float requested_velocity_m_s,
+                                               float previous_velocity_m_s,
+                                               float dt_s) {
+    if (!isfinite(requested_velocity_m_s) ||
+        !isfinite(previous_velocity_m_s) || !isfinite(dt_s) || dt_s <= 0.0f) {
+        return 0.0f;
+    }
 
-void LQR_K_Calculate150(Classic_Data_t *pClassicData);
-void LQR_K_Calculate250(Classic_Data_t *pClassicData);
-void LQR_K_Calculate350(Classic_Data_t *pClassicData);
+    const float max_step_m_s = kRemoteXVelocityAccelLimitMps2 * dt_s;
+    const float requested_speed_m_s = fabsf(requested_velocity_m_s);
+    const float previous_speed_m_s = fabsf(previous_velocity_m_s);
+    const bool reversing =
+            (requested_velocity_m_s * previous_velocity_m_s) < 0.0f;
 
-void Controler_Limit(Classic_Data_t *pClassicData);
+    /* 换向包含“无斜率限制地减速到零”和“从零受限加速”两个阶段。 */
+    if (reversing) {
+        const float limited_speed_m_s = fminf(requested_speed_m_s, max_step_m_s);
+        return copysignf(limited_speed_m_s, requested_velocity_m_s);
+    }
+
+    /* 绝对速度减小不限制，保证松杆和主动减速的响应。 */
+    if (requested_speed_m_s <= previous_speed_m_s) {
+        return requested_velocity_m_s;
+    }
+
+    const float limited_speed_m_s =
+            fminf(requested_speed_m_s, previous_speed_m_s + max_step_m_s);
+    return copysignf(limited_speed_m_s, requested_velocity_m_s);
+}
+
+/* FireWater CSV：目标L0、左L0、右L0、左误差、右误差、左F0、右F0。 */
+void LegLengthPID_Data_Print(Classic_Data_t *pClassicData);
+
+/* FireWater CSV：LQR 十维误差 + 双轮转速原始反馈 + 双 Fw 输出 + KF 速度对比，共 16 列：
+ * X, dX, yaw, dyaw, thetaL, dthetaL, thetaR, dthetaR, -pitch, -dpitch,
+ * wheelVEL_L/R(轮轴rad/s原始), Fw_L/R(N), zV_avg, vKF_avg。
+ * 末两列依次为 KF 实际速度观测和后验速度，用于同 dX 误差对比。 */
+void LQR_State_Data_Print(Classic_Data_t *pClassicData);
+
+/* FireWater CSV，专门检查 KF 输入、输出与进入 K 的纵向两列，顺序见函数实现。 */
+void Kalman_Data_Print(Classic_Data_t *pClassicData, float cal_dt);
+
+typedef struct {
+    bool motor_feedback_fault;
+    bool hip_driver_fault;
+} MotorFeedbackHealth_t;
+
+/* 初始化六台底盘电机和拨弹 3507，并按原有启动顺序发送安全零指令。 */
+static void ChassisMotors_InitAndSendZero(void) {
+    DM_Motor_Init(&DM_8009P1, DM_MOTOR_MODEL_8009, 0x051, DM_MOTOR_MODE_MIT, &hfdcan1);
+    DM_Motor_Init(&DM_8009P2, DM_MOTOR_MODEL_8009, 0x052, DM_MOTOR_MODE_MIT, &hfdcan1);
+    DM_Motor_Init(&DM_8009P3, DM_MOTOR_MODEL_8009, 0x053, DM_MOTOR_MODE_MIT, &hfdcan1);
+    DM_Motor_Init(&DM_8009P4, DM_MOTOR_MODEL_8009, 0x054, DM_MOTOR_MODE_MIT, &hfdcan1);
+    DM_Motor_Init(&DM_3519L, DM_MOTOR_MODEL_3519, 0x055, DM_MOTOR_MODE_MIT, &hfdcan2);
+    DM_Motor_Init(&DM_3519R, DM_MOTOR_MODEL_3519, 0x056, DM_MOTOR_MODE_MIT, &hfdcan2);
+    DM_Motor_Init(&DM_3507, DM_MOTOR_MODEL_3507, 0x057, DM_MOTOR_MODE_SPEED, &hfdcan2);
+
+    DM_Motor_MIT_Control(&DM_8009P1, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    DM_Motor_MIT_Control(&DM_8009P2, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    DM_Motor_MIT_Control(&DM_8009P4, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    DM_Motor_MIT_Control(&DM_8009P3, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    DM_Motor_MIT_Control(&DM_3519L, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    DM_Motor_MIT_Control(&DM_3519R, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    DM_Motor_Speed_Control(&DM_3507, 0.0f);
+}
+
+/* 电机故障恢复的单个阶段：发送零扭矩或发送使能。 */
+static void ChassisMotors_RecoveryStep(uint32_t i) {
+    static DM_Motor_t *const motors[] = {
+        &DM_8009P1, &DM_8009P2, &DM_8009P3, &DM_8009P4,
+        &DM_3519L, &DM_3519R,
+    };
+    /* 正常模式只恢复四关节和两轮毂；3507/4310属于独立上装。 */
+    uint32_t monitored_count = 6U;
+#if DM_FOUR_HIP_COMMISSIONING_BYPASS
+    /* 四髋接线调试只触及已接的 P1~P4，绝不向未接电机反复广播使能。 */
+    monitored_count = 4U;
+#endif
+    if (i < monitored_count) {
+        if (dm_motor_feedback_is_timeout(i) || dm_motor_driver_fault_state[i]) {
+            DM_Motor_Enable(motors[i]);
+        } else {
+            DM_Motor_MIT_Control(motors[i], 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+        }
+    }
+}
+
+static MotorFeedbackHealth_t MotorFeedback_EvaluateHealth(
+        const Motor_ControlSnapshot_t &snapshot) {
+    MotorFeedbackHealth_t health = {};
+    for (uint32_t i = 0; i < 4U; ++i) {
+        if (snapshot.driver_fault_state[i] != 0U) {
+            health.hip_driver_fault = true;
+            break;
+        }
+    }
+
+    bool chassis_driver_fault = health.hip_driver_fault;
+    for (uint32_t i = 4U; i < 6U && !chassis_driver_fault; ++i) {
+        if (snapshot.driver_fault_state[i] != 0U) {
+            chassis_driver_fault = true;
+        }
+    }
+#if DM_FOUR_HIP_COMMISSIONING_BYPASS
+    health.motor_feedback_fault =
+            (dm_motor_feedback_timeout_flag != 0U) || health.hip_driver_fault;
+#else
+    health.motor_feedback_fault =
+            (dm_motor_feedback_timeout_flag != 0U) || chassis_driver_fault;
+#endif
+    return health;
+}
+
+static bool ControlInputs_HaveTimeout(void) {
+    return (imu_data_timeout_flag != 0U) || (remote_data_timeout_flag != 0U);
+}
+
+static void ChassisControl_ClearOutputs(Classic_Data_t *data) {
+    data->Contronller_Data.Fw_L = 0.0f;
+    data->Contronller_Data.Fw_R = 0.0f;
+    data->Contronller_Data.Tp_L = 0.0f;
+    data->Contronller_Data.Tp_R = 0.0f;
+    data->Contronller_Data.T1_L = 0.0f;
+    data->Contronller_Data.T2_L = 0.0f;
+    data->Contronller_Data.T1_R = 0.0f;
+    data->Contronller_Data.T2_R = 0.0f;
+    data->Contronller_Data.Feeder_Speed_Command_Rad_S = 0.0f;
+}
+
+/* 故障位锁存至复位：bit0电机、bit1 IMU、bit2遥控。 */
+static uint32_t s_diag_fault_latched = 0U;
+static uint32_t s_diag_timeout_latched = 0U;
+static uint32_t s_diag_driver_latched = 0U;
+static uint32_t s_diag_uart_dropped = 0U;
+static uint32_t s_diag_lqr_revoke_reason = 0U;
+static uint32_t s_diag_lqr_revoke_count = 0U;
+
+static void StepClimb_Data_Print(const Classic_Data_t *data, bool lqr_enabled,
+                                 bool lqr_startup_qualified, bool motor_fault,
+                                 bool lqr_switch, bool ch6, bool stale, bool landing_soft,
+                                 uint32_t timeout_mask, uint32_t driver_mask) {
+    const bool stand = StandState_IsUp();
+    const bool gate = !stale && data->Contronller_Data.total_enable && lqr_enabled && stand &&
+            fabsf(data->States_Data.theta_L) < STAND_UP_ENTER_ANGLE_ABS_RAD &&
+            fabsf(data->States_Data.theta_R) < STAND_UP_ENTER_ANGLE_ABS_RAD;
+    float leg_target_l_m = 0.0f;
+    float leg_target_r_m = 0.0f;
+    if (!stale) {
+        LegControl_GetLengthTargets(&leg_target_l_m, &leg_target_r_m);
+    }
+    const int v[] = {
+        (int)xTaskGetTickCount(), (int)gate, (int)stand, (int)lqr_enabled,
+        (int)GroundDetection_IsOffGround(GD_SIDE_LEFT),
+        (int)GroundDetection_IsOffGround(GD_SIDE_RIGHT), (int)GroundDetection_IsAirborne(),
+        (int)lroundf(GroundDetection_GetFn(GD_SIDE_LEFT) * 1000.0f),
+        (int)lroundf(GroundDetection_GetFn(GD_SIDE_RIGHT) * 1000.0f),
+        (int)lroundf(GroundDetection_GetRawFn(GD_SIDE_LEFT) * 1000.0f),
+        (int)lroundf(GroundDetection_GetRawFn(GD_SIDE_RIGHT) * 1000.0f),
+        (int)lroundf(GroundDetection_GetWheelAccel(GD_SIDE_LEFT) * 1000.0f),
+        (int)lroundf(GroundDetection_GetWheelAccel(GD_SIDE_RIGHT) * 1000.0f),
+        (int)lroundf(data->IMU_Data.accel_v * 1000.0f),
+        (int)lroundf(data->States_Data.theta_L * 57295.7795f),
+        (int)lroundf(data->States_Data.theta_R * 57295.7795f),
+        (int)GroundDetection_IsValid(GD_SIDE_LEFT), (int)GroundDetection_IsValid(GD_SIDE_RIGHT),
+        (int)landing_soft, (int)stale, (int)s_diag_uart_dropped,
+        (int)lqr_startup_qualified, (int)lqr_switch,
+        (int)data->Contronller_Data.total_enable, (int)ch6,
+        (int)s_diag_lqr_revoke_reason, (int)s_diag_lqr_revoke_count,
+        (int)motor_fault, (int)imu_data_timeout_flag, (int)remote_data_timeout_flag,
+        (int)s_diag_fault_latched, (int)s_diag_timeout_latched,
+        (int)s_diag_driver_latched, (int)StepClimb_GetState(),
+        /* I34~I44：纵向速度/加速度、腿长反馈/目标、F0、轮端力矩、pitch。 */
+        (int)lroundf((stale ? 0.0f : data->States_Data.d_X) * 1000.0f),
+        (int)lroundf(data->IMU_Data.accel_x * 1000.0f),
+        (int)lroundf(data->Leg_Data.L0_L * 1000.0f),
+        (int)lroundf(data->Leg_Data.L0_R * 1000.0f),
+        (int)lroundf(leg_target_l_m * 1000.0f),
+        (int)lroundf(leg_target_r_m * 1000.0f),
+        (int)lroundf((stale ? 0.0f : data->Contronller_Data.F0_L) * 1000.0f),
+        (int)lroundf((stale ? 0.0f : data->Contronller_Data.F0_R) * 1000.0f),
+        (int)lroundf((stale ? 0.0f : data->Contronller_Data.Fw_L) * 1000.0f),
+        (int)lroundf((stale ? 0.0f : data->Contronller_Data.Fw_R) * 1000.0f),
+        (int)lroundf(data->IMU_Data.pitch * 57295.7795f),
+        /* I45~I52：实时超时/驱动故障位图、超时总标志、最近一次反馈故障记录。 */
+        (int)timeout_mask, (int)driver_mask, (int)dm_motor_feedback_timeout_flag,
+        (int)dm_motor_fault_record.count, (int)dm_motor_fault_record.feedback_id,
+        (int)dm_motor_fault_record.motor_id, (int)dm_motor_fault_record.status,
+        (int)dm_motor_fault_record.reason,
+    };
+    char line[512];
+    size_t used = 0;
+    for (size_t i = 0; i < sizeof(v) / sizeof(v[0]); ++i) {
+        const int n = snprintf(line + used, sizeof(line) - used, "%s%d", i ? "," : "", v[i]);
+        if (n < 0 || (size_t)n >= sizeof(line) - used - 2U) {
+            ++s_diag_uart_dropped;
+            return;
+        }
+        used += (size_t)n;
+    }
+    line[used++] = '\r'; line[used++] = '\n'; line[used] = '\0';
+    if (!uart_try_print(line, (uint16_t)used)) ++s_diag_uart_dropped;
+}
+
+[[maybe_unused]] static void StepClimbLegLengthTest_Data_Print(
+        const Classic_Data_t *data, float target_m) {
+    /* CSV：左腿目标、左腿实际、右腿实际（mm）。 */
+    uart_print("%d,%d,%d\r\n",
+               (int)lroundf(target_m * 1000.0f),
+               (int)lroundf(data->Leg_Data.L0_L * 1000.0f),
+               (int)lroundf(data->Leg_Data.L0_R * 1000.0f));
+}
+
+[[maybe_unused]] static void StepClimbSwingTest_Data_Print(
+        const Classic_Data_t *data, float target_rad) {
+    /* CSV：后摆目标角、左腿实际角（°）。 */
+    constexpr float kMilliDegreesPerRad = 57295.7795f;
+    const int target_mdeg = (int)lroundf(target_rad * kMilliDegreesPerRad);
+    const int actual_mdeg = (int)lroundf(data->States_Data.theta_L * kMilliDegreesPerRad);
+    uart_print("%c%d.%03d,%c%d.%03d\r\n",
+               target_mdeg < 0 ? '-' : ' ', abs(target_mdeg) / 1000, abs(target_mdeg) % 1000,
+               actual_mdeg < 0 ? '-' : ' ', abs(actual_mdeg) / 1000, abs(actual_mdeg) % 1000);
+}
 
 void CaculateTask(void *pvParameters) {
-    float Pos_INT = 0.0f;
-    static float Max_F0 = 50.0f;
-    static float Max_Tp = 1.8f;
-    // 左右腿共用一个状态：两侧角度都在阈值内才认为已起身，
-    // 任一侧超出阈值连续 1 s 才切换为未起身。
-    StandState_t stand_state = StandState_Up;
-    float stand_not_up_time = 0.0f;
+    bool lqr_startup_qualified = false;
+    VMC_Kinematics_t vmc_kinematics;
     Classic_Data_t *pClassicData = (Classic_Data_t *) pvParameters;
-    Float_PID_Init(&leg_length_pid_l, 1200.0f, 1.5f, 2.0f);
-    Float_PID_Init(&leg_length_pid_r, 1200.0f, 1.5f, 4.0f);
-    Float_PID_Init(&leg_phi_pid_l, 15.0f, 0.0f, 3.0f);
-    Float_PID_Init(&leg_phi_pid_r, 15.0f, 0.0f, 3.0f);
-    // --- DM 电机初始化（从 Data Task 移入） ---
-    DM_Motor_Init(&DM_8009P1, 0x051, DM_MOTOR_MODE_MIT, &hfdcan1);
-    DM_Motor_Init(&DM_8009P2, 0x052, DM_MOTOR_MODE_MIT, &hfdcan1);
-    DM_Motor_Init(&DM_8009P3, 0x053, DM_MOTOR_MODE_MIT, &hfdcan1);
-    DM_Motor_Init(&DM_8009P4, 0x054, DM_MOTOR_MODE_MIT, &hfdcan1);
-    DM_Motor_Init(&DM_3519L, 0x055, DM_MOTOR_MODE_MIT, &hfdcan1);
-    DM_Motor_Init(&DM_3519R, 0x056, DM_MOTOR_MODE_MIT, &hfdcan1);
-    DM_Motor_MIT_Control(&DM_8009P1, 0.0f, 0.0f, 0.0f, 0.0f, 0);
-    DM_Motor_MIT_Control(&DM_8009P2, 0.0f, 0.0f, 0.0f, 0.0f, 0);
-    DM_Motor_MIT_Control(&DM_8009P4, 0.0f, 0.0f, 0.0f, 0.0f, 0);
-    DM_Motor_MIT_Control(&DM_8009P3, 0.0f, 0.0f, 0.0f, 0.0f, 0);
-    DM_Motor_MIT_Control(&DM_3519L, 0.0f, 0.0f, 0.0f, 0.0f, 0);
-    DM_Motor_MIT_Control(&DM_3519R, 0.0f, 0.0f, 0.0f, 0.0f, 0);
+    LegControl_Init();
+    StandState_Init();
+    LqrStartup_Init();
+    StepClimb_Init();
+    ChassisMotors_InitAndSendZero();
+#if HI14_APPLY_URFR24_ON_BOOT
+    HI14_ApplyURFR24Configuration();
+#endif
     
     WheelKalman_Init(&Wheel_Kalman_L, 0.001f, 0.0f, 0.0f);
     WheelKalman_Init(&Wheel_Kalman_R, 0.001f, 0.0f, 0.0f);
+    ChassisPositionHold_Init(0.0f);
 
     // 串口 DMA 接收初始化（从 Data Task 移入）
-    HAL_UARTEx_ReceiveToIdle_DMA(&huart5, rx_buff, BUFF_SIZE * 2);
+    HAL_UARTEx_ReceiveToIdle_DMA(&huart5, rx_buff, BUFF_SIZE);
+    if (huart5.hdmarx != nullptr) {
+        __HAL_DMA_DISABLE_IT(huart5.hdmarx, DMA_IT_HT);
+    }
 
-    uart_print("CaculateTask start\r\n");
+    // uart_print("CaculateTask start\r\n");
     TickType_t xLastWakeTime = xTaskGetTickCount();
+    bool landing_was_airborne = false;
+    bool landing_soft_active = false;
+    TickType_t landing_soft_start = 0;
     uint32_t last_cal_tick = 0;  // 使用 htim5 微秒计数器跟踪真实 dt
+    /* Calculate 只读取队列快照，不直接读取 ISR/解析任务正在写的
+     * 成品数据。队列均为深度 1；本轮没有新快照时继续使用上一次完整副本。 */
+    IMU_ControlSnapshot_t imu_snapshot = {};
+    Remote_ControlSnapshot_t remote_snapshot = {};
+    Motor_ControlSnapshot_t motor_snapshot = {};
+    constexpr TickType_t kMotorRecoveryStepPeriod = pdMS_TO_TICKS(1);
+    [[maybe_unused]] constexpr TickType_t kDiagnosticPrintPeriod = pdMS_TO_TICKS(10);
+    [[maybe_unused]] TickType_t last_diagnostic_print_tick = 0;
+    bool motor_recovery_started = false;
+    uint32_t motor_recovery_index = 0U;
+    TickType_t motor_recovery_tick = 0;
+    float shaped_target_x_vel = 0.0f;
     while (1) {
-        /* 独立于传感器事件的任务心跳，用于区分“任务未运行”和“无数据帧”。 */
-        static TickType_t xLastAlivePrint = 0;
-        TickType_t xAliveNow = xTaskGetTickCount();
-        if ((xAliveNow - xLastAlivePrint) > pdMS_TO_TICKS(1000)) {
-            uart_print_blocking("CAL_ALIVE bits=0x%02X\r\n",
-                               (unsigned)xEventGroupGetBits(DataGroup));
-            xLastAlivePrint = xAliveNow;
-        }
-        // ====== 原 Data Task：等待传感器数据就绪（5ms 超时保护） ======
-        EventBits_t uxBits = xEventGroupWaitBits(
-            DataGroup, MOTOR_Data_READY_BIT | IMU_DATA_READY_BIT,
-            pdTRUE, pdTRUE, pdMS_TO_TICKS(10));
+        IMU_ControlSnapshot_t received_imu;
+        Remote_ControlSnapshot_t received_remote;
+        Motor_ControlSnapshot_t received_motor;
+        bool imu_snapshot_updated = false;
+        bool remote_snapshot_updated = false;
+        bool motor_snapshot_updated = false;
 
-        if ((uxBits & (MOTOR_Data_READY_BIT | IMU_DATA_READY_BIT))
-            != (MOTOR_Data_READY_BIT | IMU_DATA_READY_BIT)) {
-            /* 传感器帧未成套到达时，禁止沿用上一周期的轮速控制量。
-             * 否则 ControlTask 仍会按旧的 Fw_R/Fw_L 发包，表现为单侧电机持续转动。 */
-            pClassicData->Contronller_Data.Fw_L = 0.0f;
-            pClassicData->Contronller_Data.Fw_R = 0.0f;
-            pClassicData->Contronller_Data.Tp_L = 0.0f;
-            pClassicData->Contronller_Data.Tp_R = 0.0f;
-            pClassicData->Contronller_Data.T1_L = 0.0f;
-            pClassicData->Contronller_Data.T2_L = 0.0f;
-            pClassicData->Contronller_Data.T1_R = 0.0f;
-            pClassicData->Contronller_Data.T2_R = 0.0f;
-            /* 节流打印：每 500ms 最多输出一次，避免串口洪水拖慢调度 */
-            static TickType_t xLastTimeoutPrint = 0;
-            extern uint32_t fdcan_tx_fail_count;
-            TickType_t xNow = xTaskGetTickCount();
-            if ((xNow - xLastTimeoutPrint) > pdMS_TO_TICKS(500)) {
-                uart_print("Cal: sensor timeout bits=0x%02X TX_fail=%lu\r\n",
-                           (unsigned)uxBits, fdcan_tx_fail_count);
-                xLastTimeoutPrint = xNow;
+        if ((IMU_ControlQueueHandle != NULL) &&
+            (xQueueReceive(IMU_ControlQueueHandle, &received_imu, 0) == pdPASS)) {
+            imu_snapshot = received_imu;
+            imu_snapshot_updated = true;
+        }
+        if ((Remote_ControlQueueHandle != NULL) &&
+            (xQueueReceive(Remote_ControlQueueHandle, &received_remote, 0) == pdPASS)) {
+            remote_snapshot = received_remote;
+            remote_snapshot_updated = true;
+        }
+        if ((Motor_ControlQueueHandle != NULL) &&
+            (xQueueReceive(Motor_ControlQueueHandle, &received_motor, 0) == pdPASS)) {
+            motor_snapshot = received_motor;
+            motor_snapshot_updated = true;
+        }
+
+        /* Classic_Data 从这里起由 Calculate 持有并使用本周期输入快照。 */
+        pClassicData->IMU_Data = imu_snapshot.data;
+        if (Gimbal_ControlQueueHandle != NULL) {
+            xQueueReceive(Gimbal_ControlQueueHandle, &pClassicData->Gimbal_Data, 0);
+        }
+        pClassicData->Target_Data.Target_X_vel = remote_snapshot.target_x_vel;
+        pClassicData->Target_Data.Target_Y_vel = remote_snapshot.target_y_vel;
+        pClassicData->Target_Data.Target_yaw_vel = remote_snapshot.target_yaw_vel;
+        pClassicData->Target_Data.Target_Gimbal_Pitch_vel =
+                remote_snapshot.target_gimbal_pitch_vel;
+        pClassicData->Target_Data.Target_Gyro_Speed = remote_snapshot.target_gyro_speed;
+        pClassicData->Target_Data.gyro_mode_enable = remote_snapshot.gyro_mode_enable;
+        pClassicData->Contronller_Data.total_enable = remote_snapshot.total_enable;
+        const bool lqr_switch_now = remote_snapshot.lqr_enable != 0U;
+        if (!lqr_switch_now || pClassicData->Contronller_Data.total_enable == 0U) {
+            if (lqr_startup_qualified) {
+                s_diag_lqr_revoke_reason = (!lqr_switch_now ? 8U : 0U) |
+                        (pClassicData->Contronller_Data.total_enable == 0U ? 16U : 0U);
+                ++s_diag_lqr_revoke_count;
             }
+            lqr_startup_qualified = false;
+        }
+        /*
+         * 对前向命令先做统一死区，再供速度环与位置保持共同使用。只在
+         * PositionHold 内判断会造成 X_pos 已锁定、d_x_err 却继续追逐
+         * 遥控器/转向耦合残余速度，从而松杆后缓慢爬行。
+         */
+        float effective_target_x_vel = pClassicData->Target_Data.Target_X_vel;
+        if (fabsf(effective_target_x_vel) <
+            CHASSIS_POSITION_HOLD_VELOCITY_EPS_M_S) {
+            effective_target_x_vel = 0.0f;
+        }
+        pClassicData->Target_Data.Target_X_vel = effective_target_x_vel;
+
+        /* 总使能关闭时，无论本轮随后等到完整反馈或超时，
+         * F0 状态都不能保留上一拍的值。 */
+        if (pClassicData->Contronller_Data.total_enable == 0U) {
+            pClassicData->Contronller_Data.F0_L = 0.0f;
+            pClassicData->Contronller_Data.F0_R = 0.0f;
+        }
+        /* 可选任务心跳调试串口输出，默认关闭。 */
+        // static TickType_t xLastAlivePrint = 0;
+        // TickType_t xAliveNow = xTaskGetTickCount();
+        // if ((xAliveNow - xLastAlivePrint) > pdMS_TO_TICKS(1000)) {
+        //     uart_print_blocking("CAL_ALIVE\r\n");
+        //     xLastAlivePrint = xAliveNow;
+        // }
+        /* 固定 1 ms 调度：不等待反馈事件。正常版本中，八电机反馈超时、
+         * 任一驱动状态码故障、IMU 超时或遥控超时都会令底盘输出清零。
+         * 四髋接线调试配置只将电机健康范围收窄为 P1~P4；这四台的超时/故障
+         * 仍会清零，IMU、遥控以及遥控总使能的保护不变。 */
+        const MotorFeedbackHealth_t motor_health =
+                MotorFeedback_EvaluateHealth(motor_snapshot);
+        uint32_t timeout_mask = 0U, driver_mask = 0U;
+        for (uint32_t i = 0; i < 6U; ++i) {
+            if (dm_motor_feedback_is_timeout(i)) timeout_mask |= 1U << i;
+            if (motor_snapshot.driver_fault_state[i]) driver_mask |= 1U << i;
+        }
+        s_diag_timeout_latched |= timeout_mask;
+        s_diag_driver_latched |= driver_mask;
+        const uint32_t fault_bits = (motor_health.motor_feedback_fault ? 1U : 0U) |
+                (imu_data_timeout_flag ? 2U : 0U) | (remote_data_timeout_flag ? 4U : 0U);
+        s_diag_fault_latched |= fault_bits;
+        // ControlHealth_Data_Print(imu_snapshot_updated, remote_snapshot_updated,
+        //                          motor_snapshot_updated, motor_health.motor_feedback_fault,
+        //                          motor_health.hip_driver_fault, motor_snapshot);
+        (void)imu_snapshot_updated;
+        (void)remote_snapshot_updated;
+        (void)motor_snapshot_updated;
+        if (motor_health.motor_feedback_fault || ControlInputs_HaveTimeout()) {
+            landing_was_airborne = false;
+            landing_soft_active = false;
+            if (lqr_startup_qualified) {
+                s_diag_lqr_revoke_reason = fault_bits;
+                ++s_diag_lqr_revoke_count;
+            }
+            lqr_startup_qualified = false;
+            LqrStartup_Cancel(lqr_switch_now);
+            if (motor_health.motor_feedback_fault) {
+                dm_motor_recovery_active = 1U;
+                const TickType_t now = xTaskGetTickCount();
+                /* 每拍处理一台：异常发使能，正常发零扭矩。 */
+                if (!motor_recovery_started ||
+                    now - motor_recovery_tick >= kMotorRecoveryStepPeriod) {
+                    ChassisMotors_RecoveryStep(motor_recovery_index);
+                    motor_recovery_tick = now;
+                    motor_recovery_started = true;
+#if DM_FOUR_HIP_COMMISSIONING_BYPASS
+                    motor_recovery_index = (motor_recovery_index + 1U) % 4U;
+#else
+                    motor_recovery_index = (motor_recovery_index + 1U) % 6U;
+#endif
+                }
+            } else {
+                dm_motor_recovery_active = 0U;
+                motor_recovery_started = false;
+                motor_recovery_index = 0U;
+            }
+            shaped_target_x_vel = 0.0f;
+            ChassisControl_ClearOutputs(pClassicData);
+            // const TickType_t fault_now = xTaskGetTickCount();
+            // if (fault_now - last_diagnostic_print_tick >= kDiagnosticPrintPeriod) {
+            //     StepClimb_Data_Print(pClassicData, false, false, motor_health.motor_feedback_fault,
+            //                          lqr_switch_now, remote_snapshot.step_climb_enable != 0U,
+            //                          true, false, timeout_mask, driver_mask);
+            //     last_diagnostic_print_tick = fault_now;
+            // }
             xEventGroupSetBits(ControlEventGroup, Calculate_OK_BIT);
             vTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(1));
             continue;
         }
+        motor_recovery_started = false;
+        motor_recovery_index = 0U;
+        dm_motor_recovery_active = 0U;
 
         // ====== 计算本周期真实时间步长 (s) ======
         uint32_t now_tick = __HAL_TIM_GET_COUNTER(&htim5);
         float cal_dt = (float)(now_tick - last_cal_tick) * 1e-6f;
         if (cal_dt <= 0.0f || cal_dt > 0.1f) cal_dt = 0.001f;  // 1ms 默认值
         last_cal_tick = now_tick;
+
+        /* 仅绝对速度增大使用斜率限制；减速不限制，总使能关闭时清零状态。 */
+        if (pClassicData->Contronller_Data.total_enable == 0U) {
+            shaped_target_x_vel = 0.0f;
+        } else if (kRemoteXVelocityAccelLimitEnabled) {
+            shaped_target_x_vel = Chassis_RateLimitRemoteXVelocity(
+                    effective_target_x_vel, shaped_target_x_vel, cal_dt);
+        } else {
+            shaped_target_x_vel = effective_target_x_vel;
+        }
+        pClassicData->Target_Data.Target_X_vel = shaped_target_x_vel;
         
-        if(DM_8009P1.Enable_Flag == 0)
-        {
-            DM_Motor_Enable(&DM_8009P1);
-        }
-        if(DM_8009P2.Enable_Flag == 0)
-        {
-            DM_Motor_Enable(&DM_8009P2);
-        }
-        if(DM_8009P3.Enable_Flag == 0)
-        {
-            DM_Motor_Enable(&DM_8009P3);
-        }
-        if(DM_8009P4.Enable_Flag == 0)
-        {
-            DM_Motor_Enable(&DM_8009P4);
-        }
-        if(DM_3519L.Enable_Flag == 0)
-        {
-            DM_Motor_Enable(&DM_3519L);
-        }
-        if(DM_3519R.Enable_Flag == 0)
-        {
-            DM_Motor_Enable(&DM_3519R);
-        }
+        /* CAN 电机反馈解算已完成安装坐标、零位和轮毂减速比换算；本周期
+         * 只取同一份队列快照，不重复整理，后续 VMC/KF 使用的值不变。 */
+        pClassicData->Motor_Data = motor_snapshot.chassis_motor_data;
 
-        // ====== 原 Data Task：读取电机数据 ======
-        pClassicData->Motor_Data.L1_Motor_POS =
-                DM_8009P1.data.position_rad + 3.1415926f;
-        pClassicData->Motor_Data.L2_Motor_POS =
-                DM_8009P2.data.position_rad + 6.2831853f;
-        pClassicData->Motor_Data.R1_Motor_POS =
-                -DM_8009P4.data.position_rad - 3.1415926f;
-        pClassicData->Motor_Data.R2_Motor_POS =
-                -DM_8009P3.data.position_rad;
-        pClassicData->Motor_Data.L1_Motor_VEL = DM_8009P1.data.velocity_rad_s;
-        pClassicData->Motor_Data.L2_Motor_VEL = DM_8009P2.data.velocity_rad_s;
-        pClassicData->Motor_Data.R1_Motor_VEL = DM_8009P4.data.velocity_rad_s;
-        pClassicData->Motor_Data.R2_Motor_VEL = DM_8009P3.data.velocity_rad_s;
-        pClassicData->Motor_Data.Left_Wheel_Motor_VEL =
-                -(DM_3519L.data.velocity_rad_s / 15.8f * 19.2f + 0.048f);
-        pClassicData->Motor_Data.Right_Wheel_Motor_VEL =
-                (DM_3519R.data.velocity_rad_s / 15.8f * 19.2f + 0.048f);
+        /* 本轮四个髋电机反馈已经就绪。先完成正运动学并写入 Leg_Data，
+         * 后面的 Kalman、起身判断、LQR、PID 与补偿都只使用本轮同一套腿状态。 */
+        VMC_UpdateLegFeedback(pClassicData, &vmc_kinematics, cal_dt);
 
-        // ====== 原 Data Task：计算状态变量 ======
-        // pClassicData->States_Data.d_X =
-        //         (pClassicData->Motor_Data.Left_Wheel_Motor_VEL * -0.05f);
-        pClassicData->States_Data.d_yaw_err =
-                pClassicData->Target_Data.Target_yaw_vel + pClassicData->IMU_Data.delta_yaw;
-        pClassicData->States_Data.yaw_err +=
-                (pClassicData->States_Data.d_yaw_err) / 1000.f;
-        if (pClassicData->States_Data.yaw_err > 3.1415926f)
-          pClassicData->States_Data.yaw_err = 3.1415926f;
-        if (pClassicData->States_Data.yaw_err < -3.1415926f)
-          pClassicData->States_Data.yaw_err = -3.1415926f;
-        pClassicData->States_Data.theta_L =
-                +1.5708f - pClassicData->Leg_Data.phi_0_L - pClassicData->IMU_Data.pitch;
-        pClassicData->States_Data.d_theta_L = -pClassicData->Leg_Data.delta_phi_0_L -
-                                              pClassicData->IMU_Data.delta_pitch;
-        pClassicData->States_Data.theta_R =
-                +1.5708f - pClassicData->Leg_Data.phi_0_R - pClassicData->IMU_Data.pitch;
-        pClassicData->States_Data.d_theta_R = -pClassicData->Leg_Data.delta_phi_0_R -
-                                              pClassicData->IMU_Data.delta_pitch;
-        pClassicData->States_Data.theta = pClassicData->IMU_Data.pitch;
-        pClassicData->States_Data.d_theta = pClassicData->IMU_Data.delta_pitch;
-
-        /* theta_L / theta_R 二阶导（角加速度）：后向差分 + 一阶低通，使用定时器 dt */
-        {
-            float inv_dt = 1.0f / cal_dt;
-            float raw_dd_theta_L = (pClassicData->States_Data.d_theta_L
-                                  - pClassicData->States_Data.d_last_d_theta_L) * inv_dt;
-            pClassicData->States_Data.dd_theta_L =
-                    a * raw_dd_theta_L + (1 - a) * pClassicData->States_Data.dd_theta_L;
-            pClassicData->States_Data.d_last_d_theta_L = pClassicData->States_Data.d_theta_L;
-
-            float raw_dd_theta_R = (pClassicData->States_Data.d_theta_R
-                                  - pClassicData->States_Data.d_last_d_theta_R) * inv_dt;
-            pClassicData->States_Data.dd_theta_R =
-                    a * raw_dd_theta_R + (1 - a) * pClassicData->States_Data.dd_theta_R;
-            pClassicData->States_Data.d_last_d_theta_R = pClassicData->States_Data.d_theta_R;
+        VMC_ConvertLegFeedbackToWorldState(pClassicData, cal_dt);
+#if STARTUP_SWING_SPEED_TEST_ENABLE
+        ChassisControl_ClearOutputs(pClassicData);
+        pClassicData->Contronller_Data.F0_L = 0.0f;
+        pClassicData->Contronller_Data.F0_R = 0.0f;
+        if (remote_snapshot.total_enable != 0U && lqr_switch_now) {
+            /* Channel[3] 已在遥控快照中映射到约 ±4，台架模式只取左摇杆横轴。 */
+            const float target_rate = StartupSwing_TestTargetRate(remote_snapshot.target_y_vel / 4.0f);
+            const float rate_l = pClassicData->States_Data.d_theta_L;
+            if (isfinite(pClassicData->Leg_Data.L0_L) &&
+                isfinite(pClassicData->States_Data.theta_L) && isfinite(rate_l)) {
+                const float gravity_l = LegGravity_GetTp(pClassicData->Leg_Data.L0_L,
+                                                        pClassicData->States_Data.theta_L);
+                pClassicData->Contronller_Data.Tp_L = StartupSwing_TestTp(target_rate, rate_l);
+                VMC_LimitVirtualPitchTorqueByJointCapacity(
+                        pClassicData, &vmc_kinematics, 0.0f, 0.0f, gravity_l, 0.0f);
+                VMC_MapForceToJointTorques(pClassicData, &vmc_kinematics, 0.0f, 0.0f,
+                        pClassicData->Contronller_Data.Tp_L + gravity_l, 0.0f);
+                VMC_LimitJointTorques(pClassicData);
+                pClassicData->Contronller_Data.T1_R = 0.0f;
+                pClassicData->Contronller_Data.T2_R = 0.0f;
+                const TickType_t now = xTaskGetTickCount();
+                if (now - last_diagnostic_print_tick >= kDiagnosticPrintPeriod) {
+                    /* CSV：左腿目标/实际摆速（mrad/s），左腿总 Tp（mN·m）。 */
+                    uart_print("%d,%d,%d\r\n",
+                               (int)lroundf(target_rate * 1000.0f),
+                               (int)lroundf(rate_l * 1000.0f),
+                               (int)lroundf(pClassicData->Contronller_Data.Tp_L * 1000.0f));
+                    last_diagnostic_print_tick = now;
+                }
+            }
         }
+        xEventGroupSetBits(ControlEventGroup, Calculate_OK_BIT);
+        vTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(1));
+        continue;
+#endif
+        //二阶导腿角加速度使用于离地检测
         
         /* Kalman 的控制输入必须是带方向的前向加速度；accel_h 是幅值，
          * 会在静止/转向时持续向位置状态注入正向偏置。 */
-        WheelKalman_Update(&Wheel_Kalman_L, pClassicData->IMU_Data.accel_x, cal_dt, -pClassicData->States_Data.theta_L, -pClassicData->States_Data.d_theta_L, pClassicData->Leg_Data.L0_L, pClassicData->Leg_Data.d_L0_L, pClassicData->IMU_Data.delta_pitch,pClassicData->Motor_Data.Left_Wheel_Motor_VEL);
-        WheelKalman_Update(&Wheel_Kalman_R, pClassicData->IMU_Data.accel_x, cal_dt, -pClassicData->States_Data.theta_R, -pClassicData->States_Data.d_theta_R, pClassicData->Leg_Data.L0_R, pClassicData->Leg_Data.d_L0_R, pClassicData->IMU_Data.delta_pitch,pClassicData->Motor_Data.Right_Wheel_Motor_VEL);
+        /* KF 使用上方刚合成的地面系腿角（前摆正、后摆负）、腿长、轮端
+         * 速度和 IMU 前向加速度。theta 已含 pitch，因此不可再额外叠加
+         * pitch 或 pitch 角速度。 */
+        WheelKalman_Update(&Wheel_Kalman_L, pClassicData->IMU_Data.accel_x, cal_dt,
+                           pClassicData->States_Data.theta_L,
+                           pClassicData->States_Data.d_theta_L,
+                           pClassicData->Leg_Data.L0_L, pClassicData->Leg_Data.d_L0_L,
+                           pClassicData->Motor_Data.Left_Wheel_Motor_VEL);
+        WheelKalman_Update(&Wheel_Kalman_R, pClassicData->IMU_Data.accel_x, cal_dt,
+                           pClassicData->States_Data.theta_R,
+                           pClassicData->States_Data.d_theta_R,
+                           pClassicData->Leg_Data.L0_R, pClassicData->Leg_Data.d_L0_R,
+                           pClassicData->Motor_Data.Right_Wheel_Motor_VEL);
+        // ====== 起身状态机（左右腿共用一个状态）======
+        StandState_Update(cal_dt,
+                          pClassicData->States_Data.theta_L,
+                          pClassicData->States_Data.theta_R);
+        const bool total_enable = (remote_snapshot.total_enable != 0U);
+#if STEP_CLIMB_LEFT_LENGTH_TEST_ENABLE
+        const bool left_length_test_active = remote_snapshot.step_climb_enable && total_enable;
+        const float left_length_test_target = 0.340f - 0.200f *
+                fminf(fmaxf(remote_snapshot.target_y_vel / 4.0f, 0.0f), 1.0f);
+#else
+        constexpr bool left_length_test_active = false;
+#endif
+        const LqrStartupCommand_t startup_cmd = LqrStartup_Update(
+                cal_dt, lqr_switch_now, total_enable && !LEG_CONTROL_TEST_MODE && !left_length_test_active,
+                pClassicData->IMU_Data.pitch, pClassicData->IMU_Data.roll,
+                pClassicData->Leg_Data.L0_L, pClassicData->Leg_Data.L0_R,
+                pClassicData->States_Data.theta_L, pClassicData->States_Data.theta_R);
+        lqr_startup_qualified = startup_cmd.allow_lqr;
+#if STEP_CLIMB_LEFT_LENGTH_TEST_ENABLE
+        StepClimbCommand_t step_cmd = {};
+        step_cmd.allow_lqr = !left_length_test_active;
+        step_cmd.force_not_up = left_length_test_active;
+#elif STEP_CLIMB_SWING_TEST_ENABLE || STEP_CLIMB_CONTROL_ENABLE
+        const bool step_detection_enabled = (remote_snapshot.step_climb_enable != 0U);
+        const StepClimbCommand_t step_cmd = StepClimb_Update(
+                cal_dt, step_detection_enabled, total_enable,
+                startup_cmd.allow_lqr && !startup_cmd.hold_short_length,
+                StandState_IsUp(),
+                pClassicData->Leg_Data.L0_L, pClassicData->Leg_Data.L0_R,
+                pClassicData->States_Data.theta_L, pClassicData->States_Data.theta_R,
+                pClassicData->Target_Data.Target_LegLong,
+                STEP_CLIMB_SWING_TEST_ENABLE != 0,
+                STEP_CLIMB_NO_LQR_TEST_ENABLE != 0);
+#else
+        StepClimbCommand_t step_cmd = {};
+        step_cmd.allow_lqr = true;
+#endif
+        const bool startup_holds_length = startup_cmd.hold_short_length;
+        const bool startup_before_lqr = startup_holds_length && !startup_cmd.allow_lqr;
+        if (startup_before_lqr || step_cmd.force_not_up) {
+            StandState_ForceNotUp();
+        }
+#if LEG_CONTROL_TEST_MODE
+        const bool stand_up = true;
+#else
+        const bool stand_up = StandState_IsUp();
+#endif
 
-        /* Kalman 校正完成后再生成公共底盘状态，供下游状态监视使用。 */
-        pClassicData->States_Data.d_X =
-                (Wheel_Kalman_L.x[1] + Wheel_Kalman_R.x[1]) * 0.5f;
-        Pos_INT += pClassicData->Target_Data.Target_X_vel / 1000.0f;
-        pClassicData->States_Data.X_pos =
-                (Wheel_Kalman_L.x[0] + Wheel_Kalman_R.x[0]) * 0.5f - Pos_INT;
-        pClassicData->States_Data.d_x_err =
-                pClassicData->States_Data.d_X - pClassicData->Target_Data.Target_X_vel;
-        
-        // WheelKalman_Print(&Wheel_Kalman_L, 'L');
-        // WheelKalman_Print(&Wheel_Kalman_R, 'R');
-        float Fn_Left = Ground_Clearance_Detection(pClassicData->Contronller_Data.F0_L,pClassicData->Contronller_Data.Tp_L, pClassicData->Leg_Data.L0_L,pClassicData->Leg_Data.d_L0_L,pClassicData->Leg_Data.dd_L0_L,pClassicData->IMU_Data.accel_v,pClassicData->States_Data.theta_L,pClassicData->States_Data.d_theta_L,pClassicData->States_Data.dd_theta_L);
-        float Fn_Right = Ground_Clearance_Detection(pClassicData->Contronller_Data.F0_R,pClassicData->Contronller_Data.Tp_R, pClassicData->Leg_Data.L0_R,pClassicData->Leg_Data.d_L0_R,pClassicData->Leg_Data.dd_L0_R,pClassicData->IMU_Data.accel_v,pClassicData->States_Data.theta_R,pClassicData->States_Data.d_theta_R,pClassicData->States_Data.dd_theta_R);
-        // ====== LQR + 腿长 PID + phi PID + roll 差分补偿 ======
+        // ====== LQR 与腿部控制输出 ======
         /* LQR 仅在遥控器开关打开时运行；关闭时清零，避免沿用旧输出。 */
         pClassicData->Contronller_Data.Fw_L = 0.0f;
         pClassicData->Contronller_Data.Fw_R = 0.0f;
         pClassicData->Contronller_Data.Tp_L = 0.0f;
         pClassicData->Contronller_Data.Tp_R = 0.0f;
 
-        /* LQR 根据开关和腿长档位选择对应增益矩阵。 */
-        if (SBUS_Data.Channel[7] > 100) {
-            if (SBUS_Data.Channel[8] < -100) {
-                LQR_K_Calculate150(pClassicData);
-            } else if (SBUS_Data.Channel[8] > 100) {
-                LQR_K_Calculate350(pClassicData);
-            } else {
-                LQR_K_Calculate250(pClassicData);
-            }
-        }
+        /* 左右腿按各自实际 L0 查询实车定义下的角度目标（rad）。 */
+        theta_L_ref = LegAngleTarget_GetTheta(pClassicData->Leg_Data.L0_L);
+        theta_R_ref = LegAngleTarget_GetTheta(pClassicData->Leg_Data.L0_R);
 
-        /* phi PID 暂不叠加到 LQR 的 Tp 输出。 */
-        // const float phi_ref = 1.5708f - pClassicData->IMU_Data.pitch - theta_ref;
-        // pClassicData->Contronller_Data.Tp_L +=
-        //         PID_Max_Float(&leg_phi_pid_l, phi_ref,
-        //                       pClassicData->Leg_Data.phi_0_L, 0.0f, 0.5f);
-        // pClassicData->Contronller_Data.Tp_R +=
-        //         PID_Max_Float(&leg_phi_pid_r, phi_ref,
-        //                       pClassicData->Leg_Data.phi_0_R, 0.0f, 0.5f);
+        const bool lqr_enabled = lqr_switch_now && startup_cmd.allow_lqr && step_cmd.allow_lqr;
+        /* CH7 关闭时旋钮直接控制腿长。CH7 打开后，等待姿态门限或起身被
+         * 拦截时不给腿输出，防止旋钮在起身尚未获准时驱动腿。 */
+        const bool leg_pid_enabled = total_enable &&
+                (!lqr_switch_now || startup_holds_length || startup_cmd.allow_lqr ||
+                 LEG_CONTROL_TEST_MODE || left_length_test_active);
+#if GROUND_DETECTION_ENABLE || GROUND_DETECTION_OBSERVE_ENABLE
+        /* 离地检测只在正常起身工作角内运行。角度仅作为运行门限；真正的
+         * 离地判据仍是左右腿各自的法向力 Fn 及原有连续确认时间。 */
+        const bool ground_detection_active =
+                total_enable && lqr_enabled && stand_up &&
+                (fabsf(pClassicData->States_Data.theta_L) <
+                 STAND_UP_ENTER_ANGLE_ABS_RAD) &&
+                (fabsf(pClassicData->States_Data.theta_R) <
+                 STAND_UP_ENTER_ANGLE_ABS_RAD);
+#if GROUND_DETECTION_ENABLE
+        const bool airborne_control_active =
+                ground_detection_active &&
+                (GroundDetection_IsAirborne() != 0U);
+#else
+        const bool airborne_control_active = false;
+#endif
+        /* 仅在有效检测门控下识别双离地到接地，避免失能误触发。 */
+#if GROUND_DETECTION_ENABLE && !LEG_CONTROL_TEST_MODE
+        if (!ground_detection_active) {
+            landing_was_airborne = false;
+            landing_soft_active = false;
+        } else if (airborne_control_active) {
+            landing_was_airborne = true;
+            landing_soft_active = false;
+        } else if (landing_was_airborne) {
+            landing_was_airborne = false;
+            landing_soft_active = true;
+            landing_soft_start = xTaskGetTickCount();
+        }
+        if (landing_soft_active &&
+            xTaskGetTickCount() - landing_soft_start >= pdMS_TO_TICKS(GROUND_LANDING_SOFT_TIME_MS)) {
+            landing_soft_active = false;
+        }
+#endif
+#else
+        const bool airborne_control_active = false;
+#endif
+        /* 空中腿角目标为地面系竖直；接地使用腿长偏置表。 */
+        if (airborne_control_active) {
+            theta_L_ref = 0.0f;
+            theta_R_ref = 0.0f;
+        }
+        const bool position_hold_enable =
+                leg_pid_enabled && lqr_enabled && stand_up &&
+                !airborne_control_active;
+        ChassisLongitudinalState_Update(
+                pClassicData, Wheel_Kalman_L.x[0], Wheel_Kalman_R.x[0],
+                Wheel_Kalman_L.x[1], Wheel_Kalman_R.x[1],
+                position_hold_enable);
+        ChassisYawState_Update(pClassicData, position_hold_enable);
 
-        /* roll 补偿在 F0 支撑力上实现左右差动，暂不叠加到 Tp。 */
-        constexpr float roll_kp = 40.0f;
-        constexpr float roll_kd = 2.5f;
-        if (SBUS_Data.Channel[8] < -100) {
-            pClassicData->Target_Data.Target_LegLong = 0.150f;
-        } else if (SBUS_Data.Channel[8] > 100) {
-            pClassicData->Target_Data.Target_LegLong = 0.350f;
-        } else {
-            pClassicData->Target_Data.Target_LegLong = 0.250f;
+        /* LQR 使能需满足腿长启动保护，并用左右实际腿长均值查表。 */
+        if (lqr_enabled) {
+            const float average_leg_length =
+                    (pClassicData->Leg_Data.L0_L + pClassicData->Leg_Data.L0_R) * 0.5f;
+            const float scheduled_leg_length = average_leg_length;
+            K_Fixed_Leg_t scheduled_gain;
+            LQR_K_GetInterpolated(scheduled_leg_length, scheduled_gain);
+            LQR_K_CalculateWithGain(pClassicData, scheduled_gain,
+                                    theta_ref, d_theta_ref,
+                                    theta_L_ref, d_theta_L_ref,
+                                    theta_R_ref, d_theta_R_ref,
+                                    airborne_control_active);
         }
-        /* 腿长 PID。积分按输出限幅，避免长期悬空时累积。 */
-        const float leg_target = pClassicData->Target_Data.Target_LegLong;
-        const float leg_err_l = leg_target - pClassicData->Leg_Data.L0_L;
-        const float leg_err_r = leg_target - pClassicData->Leg_Data.L0_R;
-        static float last_leg_target = 0.0f;
-        if (fabsf(leg_target - last_leg_target) > 0.001f) {
-            /* 切换腿长档位时丢弃上一目标的积分，避免换挡冲击。 */
-            leg_length_pid_l.Err_Int = 0.0f;
-            leg_length_pid_r.Err_Int = 0.0f;
-            leg_length_pid_l.Last_Error = leg_err_l;
-            leg_length_pid_r.Last_Error = leg_err_r;
-            leg_length_pid_l.Last_Dout = 0.0f;
-            leg_length_pid_r.Last_Dout = 0.0f;
-            last_leg_target = leg_target;
+        /* LQR 自己负责不经 VMC 的轮端虚拟力 Fw 限幅。 */
+        LQR_LimitWheelForces(pClassicData);
+        const bool step_swing_enable = !LEG_CONTROL_TEST_MODE && step_cmd.swing_pid_enable;
+        /* 从自动收腿开始，两侧按当前腿形持续补偿自重。
+         * 补偿是前馈，起身摆腿速度环仍由各自的短腿到位条件独立放行。 */
+        float gravity_tp_l = 0.0f;
+        float gravity_tp_r = 0.0f;
+#if LEG_GRAVITY_COMPENSATION_ENABLE
+#if LEG_CONTROL_TEST_MODE
+        if (leg_pid_enabled) {
+            gravity_tp_r = LegGravity_GetTp(pClassicData->Leg_Data.L0_R,
+                                            pClassicData->States_Data.theta_R);
         }
-        const float leg_l_int_limit = leg_err_l < -0.05f ? 1.0f : 5.0f;
-        const float leg_r_int_limit = leg_err_r < -0.05f ? 1.0f : 5.0f;
-        const float leg_l_out_limit = 8.0f;
-        const float leg_r_out_limit = 8.0f;
-        float leg_l_out = PID_Max_Float(&leg_length_pid_l, leg_target,
-                                              pClassicData->Leg_Data.L0_L,
-                                              leg_l_int_limit, leg_l_out_limit);
-        float leg_r_out = PID_Max_Float(&leg_length_pid_r, leg_target,
-                                              pClassicData->Leg_Data.L0_R,
-                                              leg_r_int_limit, leg_r_out_limit);
-        // pClassicData->Contronller_Data.F0_L = 15.5f + leg_l_out;
-        // pClassicData->Contronller_Data.F0_R = 15.5f + leg_r_out;
-        if(leg_l_out < -3.5f)
-        {
-            leg_l_out = -3.5f;
+#else
+        if (leg_pid_enabled && (stand_up || startup_holds_length || step_swing_enable)) {
+            gravity_tp_l = LegGravity_GetTp(pClassicData->Leg_Data.L0_L,
+                                            pClassicData->States_Data.theta_L);
         }
-        if(leg_r_out < -3.5f)
-        {
-            leg_r_out = -3.5f;
+        if (leg_pid_enabled && (stand_up || startup_holds_length || step_swing_enable)) {
+            gravity_tp_r = LegGravity_GetTp(pClassicData->Leg_Data.L0_R,
+                                            pClassicData->States_Data.theta_R);
         }
+#endif
+#endif
 
-        // ====== 起身状态机（左右腿共用一个状态）======
-        const float theta_l_abs = fabsf(pClassicData->States_Data.theta_L);
-        const float theta_r_abs = fabsf(pClassicData->States_Data.theta_R);
-        const bool both_legs_up = (theta_l_abs < 0.5f) && (theta_r_abs < 0.5f);
-        const bool either_leg_not_up = (theta_l_abs > 1.2f) || (theta_r_abs > 1.2f);
-        if (both_legs_up)
-        {
-          stand_state = StandState_Up;
-          stand_not_up_time = 0.0f;
+        const bool hold_leg_target = startup_holds_length || step_cmd.override_leg_length;
+#if LEG_CONTROL_TEST_MODE
+        const bool override_leg_target = false;
+        const float override_leg_target_m = 0.0f;
+#else
+        /* 离地是并行控制覆盖：不关闭 LQR 或任何补偿，只将腿长目标设为
+         * 0.340 m。该状态来自上一拍在起身工作角内完成确认的 Fn 结果。 */
+        const bool override_leg_target =
+                airborne_control_active || hold_leg_target;
+        float override_leg_target_m = GROUND_DETECTION_LEG_TARGET_M;
+        if (startup_holds_length) {
+            override_leg_target_m = startup_cmd.leg_length_target_m;
+        } else if (step_cmd.override_leg_length) {
+            override_leg_target_m = step_cmd.leg_length_target_m;
         }
-        else if (either_leg_not_up && stand_state != StandState_NotUp)
-        {
-          stand_not_up_time += cal_dt;
-          if (stand_not_up_time >= 1.0f)
-          {
-            stand_state = StandState_NotUp;
-            stand_not_up_time = 1.0f;
-          }
-        }
-        StandUp_Flag = (stand_state == StandState_Up);
+#endif
+        LegControl_Update(pClassicData, cal_dt, stand_up, leg_pid_enabled, lqr_enabled,
+                          airborne_control_active,
+                          remote_snapshot.leg_length_channel,
+                          override_leg_target, override_leg_target_m, hold_leg_target,
+#if STEP_CLIMB_LEFT_LENGTH_TEST_ENABLE
+                          left_length_test_active, left_length_test_target,
+#else
+                          false, 0.0f,
+#endif
+                          startup_before_lqr || step_cmd.step_length_pid,
+                          step_swing_enable, step_swing_enable, step_swing_enable,
+                          step_cmd.swing_target_rad,
+                          landing_soft_active ? -GROUND_LANDING_SOFT_OFFSET_M : 0.0f);
 
-        const float stand_offset_l = StandUp_Flag ? 15.0f : -20.5f;
-        const float stand_offset_r = StandUp_Flag ? 12.5f : -20.5f;
-        pClassicData->Contronller_Data.F0_L = leg_l_out + stand_offset_l;
-        pClassicData->Contronller_Data.F0_R = leg_r_out + stand_offset_r;
+        pClassicData->Contronller_Data.Tp_L += StartupSwing_CalculateTp(
+                leg_pid_enabled && startup_cmd.swing_left_enable, startup_cmd.swing_error_l_rad,
+                pClassicData->States_Data.d_theta_L);
+        pClassicData->Contronller_Data.Tp_R += StartupSwing_CalculateTp(
+                leg_pid_enabled && startup_cmd.swing_right_enable, startup_cmd.swing_error_r_rad,
+                pClassicData->States_Data.d_theta_R);
 
-        /* roll 角及其差分形成左右反向的 F0 补偿，单侧限幅 ±2 N。 */
-        constexpr float roll_f0_limit = 8.0f;
-        float roll_comp = -(roll_kp * pClassicData->IMU_Data.roll
-                            + roll_kd * pClassicData->IMU_Data.delta_roll);
-        if (roll_comp > roll_f0_limit) {
-            roll_comp = roll_f0_limit;
-        } else if (roll_comp < -roll_f0_limit) {
-            roll_comp = -roll_f0_limit;
-        }
-        pClassicData->Contronller_Data.F0_L += roll_comp;
-        pClassicData->Contronller_Data.F0_R -= roll_comp;
-
-        if (SBUS_Data.Channel[9] < 100) {
-            /* 电机失能期间不保留积分，重新上电时从当前腿长重新建立力。 */
-            leg_length_pid_l.Err_Int = 0.0f;
-            leg_length_pid_r.Err_Int = 0.0f;
-        //     leg_phi_pid_l.Last_Error = phi_ref - pClassicData->Leg_Data.phi_0_L;
-        //     leg_phi_pid_r.Last_Error = phi_ref - pClassicData->Leg_Data.phi_0_R;
-        //     leg_phi_pid_l.Last_Dout = 0.0f;
-        //     leg_phi_pid_r.Last_Dout = 0.0f;
-        }
-       
-        // ====== 输入限幅：VMC 之前，F0/Tp 必须在此限幅（Fw 不经过 VMC） ======
-        if(StandUp_Flag == true)
-        {
-        Max_F0 = 30.0f;
-        Max_Tp = 2.0f;
-        }
-        else  
-        {
-        Max_F0 = 60.0f;
-        Max_Tp = 4.0f;
-        };
-
-        //F0 限幅：±50.0 N（腿长力，PID输出上限10 + 偏移10）
-        if (pClassicData->Contronller_Data.F0_L > Max_F0)
-            pClassicData->Contronller_Data.F0_L = Max_F0;
-        if (pClassicData->Contronller_Data.F0_L < -Max_F0)
-            pClassicData->Contronller_Data.F0_L = -Max_F0;
-        if (pClassicData->Contronller_Data.F0_R > Max_F0)
-            pClassicData->Contronller_Data.F0_R = Max_F0;
-        if (pClassicData->Contronller_Data.F0_R < -Max_F0)
-            pClassicData->Contronller_Data.F0_R = -Max_F0;
-
-        if (pClassicData->Contronller_Data.Tp_L > Max_Tp)
-            pClassicData->Contronller_Data.Tp_L = Max_Tp;
-        if (pClassicData->Contronller_Data.Tp_L < -Max_Tp)
-            pClassicData->Contronller_Data.Tp_L = -Max_Tp;
-        if (pClassicData->Contronller_Data.Tp_R > Max_Tp)
-            pClassicData->Contronller_Data.Tp_R = Max_Tp;
-        if (pClassicData->Contronller_Data.Tp_R < -Max_Tp)
-            pClassicData->Contronller_Data.Tp_R = -Max_Tp;
+        /* 以当前腿形的雅可比、F0 和重力补偿计算 Tp 可用范围，保证任一
+         * 髋关节不因 Tp 而超过额定 20 Nm。 */
+        VMC_LimitVirtualPitchTorqueByJointCapacity(
+                pClassicData, &vmc_kinematics,
+                pClassicData->Contronller_Data.F0_L,
+                pClassicData->Contronller_Data.F0_R,
+                gravity_tp_l, gravity_tp_r);
         // ====== VMC 力矩分配 ======
-        VMC_Calculate(pClassicData, pClassicData->Contronller_Data.F0_L,
-                      pClassicData->Contronller_Data.F0_R,
-                      pClassicData->Contronller_Data.Tp_L,
-                      pClassicData->Contronller_Data.Tp_R, cal_dt);
+        VMC_MapForceToJointTorques(
+                pClassicData, &vmc_kinematics,
+                pClassicData->Contronller_Data.F0_L,
+                pClassicData->Contronller_Data.F0_R,
+                pClassicData->Contronller_Data.Tp_L + gravity_tp_l,
+                pClassicData->Contronller_Data.Tp_R + gravity_tp_r);
 
-        // ====== 输出限幅：VMC 之后，T1/T2 限幅 ======
-        Controler_Limit(pClassicData);
-
-        /* 打印节流：两次打印至少间隔 50ms，避免 DMA 串口跟不上导致 CalculateTask 阻塞超时 */
-        {
-            static TickType_t xLastPrintTick = 0;
-            TickType_t xNow = xTaskGetTickCount();
-            if ((xNow - xLastPrintTick) > pdMS_TO_TICKS(100)) {
-                State_Data_Print(pClassicData);
-                xLastPrintTick = xNow;
-            }
-
+        /* VMC 后只限髋关节实际扭矩；轮力 Fw 不属于 VMC。 */
+        VMC_LimitJointTorques(pClassicData);
+#if STEP_CLIMB_LEFT_LENGTH_TEST_ENABLE
+        if (left_length_test_active) {
+            pClassicData->Contronller_Data.T1_R = 0.0f;
+            pClassicData->Contronller_Data.T2_R = 0.0f;
+            pClassicData->Contronller_Data.Fw_L = 0.0f;
+            pClassicData->Contronller_Data.Fw_R = 0.0f;
         }
+#endif
+#if LEG_CONTROL_TEST_MODE
+        pClassicData->Contronller_Data.T1_L = 0.0f;
+        pClassicData->Contronller_Data.T2_L = 0.0f;
+#endif
+
+        /* 离地检测使用本轮最终 F0 与真正送入 VMC 的 Tp。
+         * GroundDetection_Update 内部只剔除弹簧内部抵消项，并完成滤波、
+         * 迟滞及连续拍确认；不再用上一轮命令或重复叠加重力补偿。 */
+#if GROUND_DETECTION_ENABLE || GROUND_DETECTION_OBSERVE_ENABLE
+        if (ground_detection_active) {
+            const float fn_left = GroundDetection_Update(
+                    GD_SIDE_LEFT,
+                    pClassicData->Contronller_Data.F0_L,
+                    pClassicData->Contronller_Data.Tp_L,
+                    pClassicData->Leg_Data.L0_L,
+                    pClassicData->Leg_Data.d_L0_L,
+                    pClassicData->Leg_Data.dd_L0_L,
+                    pClassicData->IMU_Data.accel_v,
+                    pClassicData->States_Data.theta_L,
+                    pClassicData->States_Data.d_theta_L,
+                    pClassicData->States_Data.dd_theta_L);
+            const float fn_right = GroundDetection_Update(
+                    GD_SIDE_RIGHT,
+                    pClassicData->Contronller_Data.F0_R,
+                    pClassicData->Contronller_Data.Tp_R,
+                    pClassicData->Leg_Data.L0_R,
+                    pClassicData->Leg_Data.d_L0_R,
+                    pClassicData->Leg_Data.dd_L0_R,
+                    pClassicData->IMU_Data.accel_v,
+                    pClassicData->States_Data.theta_R,
+                    pClassicData->States_Data.d_theta_R,
+                    pClassicData->States_Data.dd_theta_R);
+            (void)fn_left;
+            (void)fn_right;
+        } else {
+            /* 工作角外不运行、不累计确认时间，也不保留旧离地状态。 */
+            GroundDetection_Reset();
+        }
+
+        /* 确认离地当拍立即禁止轮毂；下一拍 LQR 仅使用腿角及角速度误差。 */
+#if GROUND_DETECTION_ENABLE
+        if (ground_detection_active && GroundDetection_IsAirborne()) {
+            pClassicData->Contronller_Data.Fw_L = 0.0f;
+            pClassicData->Contronller_Data.Fw_R = 0.0f;
+        }
+#endif
+#endif
+
+        /* 周期末尾诊断入口。取消注释时每次只选一种 CSV。 */
+        // const TickType_t now = xTaskGetTickCount();
+        // if (now - last_diagnostic_print_tick >= kDiagnosticPrintPeriod) {
+        //     Motor_Data_Print(pClassicData);        // 四髋电机与轮速，14 列
+        //     LEG_Data_Print(pClassicData);          // 腿长、腿角和导数，10 列
+        //     LegLengthPID_Data_Print(pClassicData); // 腿长跟踪及力输出，7 列
+        //     IMU_Data_Print(pClassicData);          // 底盘 IMU 和云台 Yaw，12 列
+        //     GroundDetection_Data_Print(pClassicData, ground_detection_active); // 15 列
+        //     State_Data_Print(pClassicData);        // 底盘状态和轮端力矩，12 列
+        //     LQR_State_Data_Print(pClassicData);    // LQR 输入输出，17 列
+        //     Kalman_Data_Print(pClassicData, cal_dt); // 轮腿速度估计，21 列
+        //     StepClimbLegLengthTest_Data_Print(pClassicData, left_length_test_target); // 3 列
+        //     StepClimbSwingTest_Data_Print(pClassicData, step_cmd.swing_target_rad); // 2 列
+        //     StepClimb_Data_Print(pClassicData, lqr_enabled, lqr_startup_qualified,
+        //                          motor_health.motor_feedback_fault, lqr_switch_now,
+        //                          remote_snapshot.step_climb_enable != 0U, false, landing_soft_active,
+        //                          timeout_mask, driver_mask); // 综合诊断，53 列
+        //     last_diagnostic_print_tick = now;
+        // }
+        /* 拨弹固定速度测试：单位为输出轴 rad/s，直接修改此数值即可。 */
+        pClassicData->Contronller_Data.Feeder_Speed_Command_Rad_S = 0.0f;
+
         xEventGroupSetBits(ControlEventGroup, Calculate_OK_BIT);
         vTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(1));
     }
-}
-
-void VMC_Calculate(Classic_Data_t *data, float F0L, float F0R, float TpL,
-                   float TpR, float dt) {
-    float inv_dt = 1.0f / dt;
-
-    // 机械臂连杆长度定义
-    float l1 = 0.210f;
-    float l2 = 0.250f;
-    float l3 = 0.250f;
-    float l4 = 0.210f;
-
-    // 从结构体中获取输入参数
-    float phi1_L = data->Motor_Data.L1_Motor_POS; // L1_Motor_POS 对应左侧 phi1
-    float phi4_L = data->Motor_Data.L2_Motor_POS; // L2_Motor_POS 对应左侧 phi4
-
-    float phi1_R = data->Motor_Data.R1_Motor_POS; // R1_Motor_POS 对应右侧 phi1
-    float phi4_R = data->Motor_Data.R2_Motor_POS; // R2_Motor_POS 对应右侧 phi4
-
-    // **************************
-    // 左侧力矩计算
-    // **************************
-    // 计算各点坐标
-    float YD_L = l4 * arm_sin_f32(phi4_L);
-    float YB_L = l1 * arm_sin_f32(phi1_L);
-    float XD_L = l4 * arm_cos_f32(phi4_L);
-    float XB_L = l1 * arm_cos_f32(phi1_L);
-
-    // 计算 BD 长度
-    float XD_XB_L = XD_L - XB_L;
-    float YD_YB_L = YD_L - YB_L;
-    float temp_L = XD_XB_L * XD_XB_L + YD_YB_L * YD_YB_L;
-    float lBD_L;
-    arm_sqrt_f32(temp_L, &lBD_L);
-
-    // 计算 phi2
-    float A0_L = 2 * l2 * XD_XB_L;
-    float B0_L = 2 * l2 * YD_YB_L;
-    float C0_L = l2 * l2 + lBD_L * lBD_L - l3 * l3;
-    float temp2_L = A0_L * A0_L + B0_L * B0_L - C0_L * C0_L;
-    float sqrt_val_L;
-    arm_sqrt_f32(temp2_L, &sqrt_val_L);
-    float phi2_L = 2 * atan2f((B0_L + sqrt_val_L), (A0_L + C0_L));
-
-    // 计算 phi3
-    float YB_YD_L = YB_L - YD_L;
-    float XB_XD_L = XB_L - XD_L;
-    float phi3_L = atan2f(YB_YD_L + l2 * arm_sin_f32(phi2_L),
-                          XB_XD_L + l2 * arm_cos_f32(phi2_L));
-
-    // 计算 XC, YC
-    float XC_L = l1 * arm_cos_f32(phi1_L) + l2 * arm_cos_f32(phi2_L);
-    float YC_L = l1 * arm_sin_f32(phi1_L) + l2 * arm_sin_f32(phi2_L);
-
-    // 计算 L0, phi0
-    float XC_l5_2_L = XC_L;
-    float temp3_L = XC_l5_2_L * XC_l5_2_L + YC_L * YC_L;
-    float L0_L;
-    arm_sqrt_f32(temp3_L, &L0_L);
-    float phi0_L = atan2f(YC_L, XC_l5_2_L);
-    data->Leg_Data.phi_0_L = phi0_L;
-    data->Leg_Data.L0_L = L0_L;
-
-    /* L0_L 一阶导 / 二阶导：后向差分 + 一阶低通滤波，使用真实 dt */
-    {
-        static float last_L0_L = 0.0f;
-        float raw_d_L0_L = (L0_L - last_L0_L) * inv_dt;          // m/s
-        data->Leg_Data.d_L0_L =
-                a * raw_d_L0_L + (1 - a) * data->Leg_Data.d_L0_L;
-
-        float raw_dd_L0_L = (data->Leg_Data.d_L0_L - data->Leg_Data.d_last_L0_L) * inv_dt;
-        data->Leg_Data.dd_L0_L =
-                a * raw_dd_L0_L + (1 - a) * data->Leg_Data.dd_L0_L;
-        data->Leg_Data.d_last_L0_L = data->Leg_Data.d_L0_L;
-        last_L0_L = L0_L;
-    }
-
-    static float last_phi_0_L = 0.0f;
-    float raw_delta_phi_0_L = (phi0_L - last_phi_0_L) * 1000.0f;
-    data->Leg_Data.delta_phi_0_L =
-            a * raw_delta_phi_0_L + (1 - a) * data->Leg_Data.delta_phi_0_L;
-    last_phi_0_L = phi0_L;
-
-    // 计算雅可比矩阵元素
-    float sin_phi0_phi3_L = arm_sin_f32(phi0_L - phi3_L);
-    float sin_phi1_phi2_L = arm_sin_f32(phi1_L - phi2_L);
-    float sin_phi3_phi2_L = arm_sin_f32(phi3_L - phi2_L);
-    float cos_phi0_phi3_L = arm_cos_f32(phi0_L - phi3_L);
-    float sin_phi0_phi2_L = arm_sin_f32(phi0_L - phi2_L);
-    float sin_phi3_phi4_L = arm_sin_f32(phi3_L - phi4_L);
-    float cos_phi0_phi2_L = arm_cos_f32(phi0_L - phi2_L);
-
-    float j11_L = (l1 * sin_phi0_phi3_L * sin_phi1_phi2_L) / sin_phi3_phi2_L;
-    float j12_L =
-            (l1 * cos_phi0_phi3_L * sin_phi1_phi2_L) / (L0_L * sin_phi3_phi2_L);
-    float j21_L = (l4 * sin_phi0_phi2_L * sin_phi3_phi4_L) / sin_phi3_phi2_L;
-    float j22_L =
-            (l4 * cos_phi0_phi2_L * sin_phi3_phi4_L) / (L0_L * sin_phi3_phi2_L);
-
-    // 计算力矩
-    float F_L[2] = {F0L, TpL};
-    float T_L[2];
-    T_L[0] = j11_L * F_L[0] + j12_L * F_L[1];
-    T_L[1] = j21_L * F_L[0] + j22_L * F_L[1];
-
-    // **************************
-    // 右侧力矩计算
-    // **************************
-    // 计算各点坐标
-    float YD_R = l4 * arm_sin_f32(phi4_R);
-    float YB_R = l1 * arm_sin_f32(phi1_R);
-    float XD_R = l4 * arm_cos_f32(phi4_R);
-    float XB_R = l1 * arm_cos_f32(phi1_R);
-
-    // 计算 BD 长度
-    float XD_XB_R = XD_R - XB_R;
-    float YD_YB_R = YD_R - YB_R;
-    float temp_R = XD_XB_R * XD_XB_R + YD_YB_R * YD_YB_R;
-    float lBD_R;
-    arm_sqrt_f32(temp_R, &lBD_R);
-
-    // 计算 phi2
-    float A0_R = 2 * l2 * XD_XB_R;
-    float B0_R = 2 * l2 * YD_YB_R;
-    float C0_R = l2 * l2 + lBD_R * lBD_R - l3 * l3;
-    float temp2_R = A0_R * A0_R + B0_R * B0_R - C0_R * C0_R;
-    float sqrt_val_R;
-    arm_sqrt_f32(temp2_R, &sqrt_val_R);
-    float phi2_R = 2 * atan2f((B0_R + sqrt_val_R), (A0_R + C0_R));
-
-    // 计算 phi3
-    float YB_YD_R = YB_R - YD_R;
-    float XB_XD_R = XB_R - XD_R;
-    float phi3_R = atan2f(YB_YD_R + l2 * arm_sin_f32(phi2_R),
-                          XB_XD_R + l2 * arm_cos_f32(phi2_R));
-
-    // 计算 XC, YC
-    float XC_R = l1 * arm_cos_f32(phi1_R) + l2 * arm_cos_f32(phi2_R);
-    float YC_R = l1 * arm_sin_f32(phi1_R) + l2 * arm_sin_f32(phi2_R);
-
-    // 计算 L0, phi0
-    float XC_l5_2_R = XC_R;
-    float temp3_R = XC_l5_2_R * XC_l5_2_R + YC_R * YC_R;
-    float L0_R;
-    arm_sqrt_f32(temp3_R, &L0_R);
-    float phi0_R = atan2f(YC_R, XC_l5_2_R);
-    data->Leg_Data.phi_0_R = phi0_R;
-    data->Leg_Data.L0_R = L0_R;
-
-    /* L0_R 一阶导 / 二阶导：后向差分 + 一阶低通滤波，使用真实 dt */
-    {
-        static float last_L0_R = 0.0f;
-        float raw_d_L0_R = (L0_R - last_L0_R) * inv_dt;          // m/s
-        data->Leg_Data.d_L0_R =
-                a * raw_d_L0_R + (1 - a) * data->Leg_Data.d_L0_R;
-
-        float raw_dd_L0_R = (data->Leg_Data.d_L0_R - data->Leg_Data.d_last_L0_R) * inv_dt;
-        data->Leg_Data.dd_L0_R =
-                a * raw_dd_L0_R + (1 - a) * data->Leg_Data.dd_L0_R;
-        data->Leg_Data.d_last_L0_R = data->Leg_Data.d_L0_R;
-        last_L0_R = L0_R;
-    }
-
-    static float last_phi_0_R = 0.0f;
-    float raw_delta_phi_0_R = (phi0_R - last_phi_0_R) * 1000.0f;
-    data->Leg_Data.delta_phi_0_R =
-            a * raw_delta_phi_0_R + (1 - a) * data->Leg_Data.delta_phi_0_R;
-    last_phi_0_R = phi0_R;
-
-    // 计算雅可比矩阵元素
-    float sin_phi0_phi3_R = arm_sin_f32(phi0_R - phi3_R);
-    float sin_phi1_phi2_R = arm_sin_f32(phi1_R - phi2_R);
-    float sin_phi3_phi2_R = arm_sin_f32(phi3_R - phi2_R);
-    float cos_phi0_phi3_R = arm_cos_f32(phi0_R - phi3_R);
-    float sin_phi0_phi2_R = arm_sin_f32(phi0_R - phi2_R);
-    float sin_phi3_phi4_R = arm_sin_f32(phi3_R - phi4_R);
-    float cos_phi0_phi2_R = arm_cos_f32(phi0_R - phi2_R);
-
-    float j11_R = (l1 * sin_phi0_phi3_R * sin_phi1_phi2_R) / sin_phi3_phi2_R;
-    float j12_R =
-            (l1 * cos_phi0_phi3_R * sin_phi1_phi2_R) / (L0_R * sin_phi3_phi2_R);
-    float j21_R = (l4 * sin_phi0_phi2_R * sin_phi3_phi4_R) / sin_phi3_phi2_R;
-    float j22_R =
-            (l4 * cos_phi0_phi2_R * sin_phi3_phi4_R) / (L0_R * sin_phi3_phi2_R);
-
-    // 计算力矩
-    float F_R[2] = {F0R, TpR};
-    float T_R[2];
-    T_R[0] = j11_R * F_R[0] + j12_R * F_R[1];
-    T_R[1] = j21_R * F_R[0] + j22_R * F_R[1];
-
-    // 将结果保存到结构体中
-    data->Contronller_Data.T1_L = T_L[0]; // 左侧 T1
-    data->Contronller_Data.T2_L = T_L[1]; // 左侧 T2
-    data->Contronller_Data.T1_R = T_R[0]; // 右侧 T1
-    data->Contronller_Data.T2_R = T_R[1]; // 右侧 T2
-
-    // 保存输入的Tp值
-    data->Contronller_Data.Tp_L = TpL; // 左侧 Tp
-    data->Contronller_Data.Tp_R = TpR; // 右侧 Tp
 }
 
 /**
@@ -652,202 +851,375 @@ void VMC_Calculate(Classic_Data_t *data, float F0L, float F0R, float TpL,
  */
 float angle_to_rad(float degrees) { return degrees * (PI / 180.0f); }
 
+static void GroundDetection_Data_Print(const Classic_Data_t *data, bool active) {
+    /* CSV: 检测门控, 左右样本有效, 左右离地, 双离地,
+     * 车身竖直加速度, 左右轮心加速度, 左右原始 Fn, 左右滤波 Fn, 左右实际腿长(m)。
+     * 加速度 m/s²（向下为正），力 N（地面对轮向上为正）。 */
+    const float values[] = {
+        data->IMU_Data.accel_v,
+        GroundDetection_GetWheelAccel(GD_SIDE_LEFT),
+        GroundDetection_GetWheelAccel(GD_SIDE_RIGHT),
+        GroundDetection_GetRawFn(GD_SIDE_LEFT),
+        GroundDetection_GetRawFn(GD_SIDE_RIGHT),
+        GroundDetection_GetFn(GD_SIDE_LEFT),
+        GroundDetection_GetFn(GD_SIDE_RIGHT),
+        data->Leg_Data.L0_L,
+        data->Leg_Data.L0_R,
+    };
+    int milli[9];
+    for (uint32_t index = 0; index < 9U; ++index) {
+        milli[index] = (int)lroundf(values[index] * 1000.0f);
+    }
+    uart_print("%u,%u,%u,%u,%u,%u,"
+               "%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,"
+               "%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d\r\n",
+               (unsigned)active,
+               (unsigned)GroundDetection_IsValid(GD_SIDE_LEFT),
+               (unsigned)GroundDetection_IsValid(GD_SIDE_RIGHT),
+               (unsigned)GroundDetection_IsOffGround(GD_SIDE_LEFT),
+               (unsigned)GroundDetection_IsOffGround(GD_SIDE_RIGHT),
+               (unsigned)GroundDetection_IsAirborne(),
+               milli[0] < 0 ? '-' : ' ', abs(milli[0]) / 1000, abs(milli[0]) % 1000,
+               milli[1] < 0 ? '-' : ' ', abs(milli[1]) / 1000, abs(milli[1]) % 1000,
+               milli[2] < 0 ? '-' : ' ', abs(milli[2]) / 1000, abs(milli[2]) % 1000,
+               milli[3] < 0 ? '-' : ' ', abs(milli[3]) / 1000, abs(milli[3]) % 1000,
+               milli[4] < 0 ? '-' : ' ', abs(milli[4]) / 1000, abs(milli[4]) % 1000,
+               milli[5] < 0 ? '-' : ' ', abs(milli[5]) / 1000, abs(milli[5]) % 1000,
+               milli[6] < 0 ? '-' : ' ', abs(milli[6]) / 1000, abs(milli[6]) % 1000,
+               milli[7] < 0 ? '-' : ' ', abs(milli[7]) / 1000, abs(milli[7]) % 1000,
+               milli[8] < 0 ? '-' : ' ', abs(milli[8]) / 1000, abs(milli[8]) % 1000);
+}
+
+static void ControlHealth_Data_Print(bool imu_snapshot_updated,
+                                     bool remote_snapshot_updated,
+                                     bool motor_snapshot_updated,
+                                     bool motor_feedback_fault,
+                                     bool hip_driver_fault,
+                                     const Motor_ControlSnapshot_t &motor_snapshot) {
+    static TickType_t last_print_tick = 0;
+    const TickType_t now = xTaskGetTickCount();
+    if ((now - last_print_tick) < pdMS_TO_TICKS(200)) return;
+    last_print_tick = now;
+    /* 电机顺序：P1,P2,P3,P4,3519L,3519R,3507,4310。
+     * st=驱动器反馈高四位原始状态码；sw=软件故障位。
+     * last_* 是最近一条非法帧/驱动状态故障记录。 */
+    uart_print("FAULT,st=%X/%X/%X/%X/%X/%X/%X/%X,"
+               "sw=%u/%u/%u/%u/%u/%u/%u/%u,"
+               "to=%u/%u/%u,mf=%u,hf=%u,q=%u/%u/%u,"
+               "last=%lu/%03X/%u/%X/%u,"
+               "txf=%lu/%lu/%lu,bo=%lu/%lu/%lu,"
+               "ep=%lu/%lu/%lu,ew=%lu/%lu/%lu,rst=%lu/%lu/%lu\r\n",
+               (unsigned)motor_snapshot.data[0].err,
+               (unsigned)motor_snapshot.data[1].err,
+               (unsigned)motor_snapshot.data[2].err,
+               (unsigned)motor_snapshot.data[3].err,
+               (unsigned)motor_snapshot.data[4].err,
+               (unsigned)motor_snapshot.data[5].err,
+               (unsigned)motor_snapshot.data[6].err,
+               (unsigned)motor_snapshot.data[7].err,
+               (unsigned)motor_snapshot.driver_fault_state[0],
+               (unsigned)motor_snapshot.driver_fault_state[1],
+               (unsigned)motor_snapshot.driver_fault_state[2],
+               (unsigned)motor_snapshot.driver_fault_state[3],
+               (unsigned)motor_snapshot.driver_fault_state[4],
+               (unsigned)motor_snapshot.driver_fault_state[5],
+               (unsigned)motor_snapshot.driver_fault_state[6],
+               (unsigned)motor_snapshot.driver_fault_state[7],
+               (unsigned)imu_data_timeout_flag,
+               (unsigned)remote_data_timeout_flag,
+               (unsigned)dm_motor_feedback_timeout_flag,
+               (unsigned)motor_feedback_fault,
+               (unsigned)hip_driver_fault,
+               (unsigned)imu_snapshot_updated,
+               (unsigned)remote_snapshot_updated,
+               (unsigned)motor_snapshot_updated,
+               (unsigned long)dm_motor_fault_record.count,
+               (unsigned)dm_motor_fault_record.feedback_id,
+               (unsigned)dm_motor_fault_record.motor_id,
+               (unsigned)dm_motor_fault_record.status,
+               (unsigned)dm_motor_fault_record.reason,
+               (unsigned long)fdcan1_tx_fifo_full_count,
+               (unsigned long)fdcan2_tx_fifo_full_count,
+               (unsigned long)fdcan3_tx_fifo_full_count,
+               (unsigned long)fdcan1_bus_off_count,
+               (unsigned long)fdcan2_bus_off_count,
+               (unsigned long)fdcan3_bus_off_count,
+               (unsigned long)fdcan1_error_passive_count,
+               (unsigned long)fdcan2_error_passive_count,
+               (unsigned long)fdcan3_error_passive_count,
+               (unsigned long)fdcan1_error_warning_count,
+               (unsigned long)fdcan2_error_warning_count,
+               (unsigned long)fdcan3_error_warning_count,
+               (unsigned long)fdcan1_restart_count,
+               (unsigned long)fdcan2_restart_count,
+               (unsigned long)fdcan3_restart_count);
+}
+
 void LEG_Data_Print(Classic_Data_t *pClassicData) {
-    uart_print("l0_L:%d.%3d, l0_R:%d.%3d,phi0_L:%d.%3d,phi0_R:%d.%3d",
-               (int) (pClassicData->Leg_Data.L0_L * 1000) / 1000,
-               (int) (pClassicData->Leg_Data.L0_L * 1000) % 1000,
-               (int) (pClassicData->Leg_Data.L0_R * 1000) / 1000,
-               (int) (pClassicData->Leg_Data.L0_R * 1000) % 1000,
-               (int) (pClassicData->Leg_Data.phi_0_L * 1000) / 1000,
-               (int) (pClassicData->Leg_Data.phi_0_L * 1000) % 1000,
-               (int) (pClassicData->Leg_Data.phi_0_R * 1000) / 1000,
-               (int) (pClassicData->Leg_Data.phi_0_R * 1000) % 1000);
+    /* FireWater 纯 CSV，依次为：
+     * L0_L,L0_R,dL0_L,dL0_R,phi0_L,phi0_R,
+     * rawDphi0_L,rawDphi0_R,kfDphi0_L,kfDphi0_R。
+     * phi0、rawDphi0、kfDphi0 均为 VMC 车身系量，后摆为正，尚未合成
+     * 地面系 theta。rawDphi0 是两髋 CAN 速度平均值；kfDphi0 是独立腿摆
+     * 卡尔曼输出，也是当前真正进入 KF 和 LQR 的 delta_phi_0。
+     * 单位依次为 m,m,m/s,m/s,rad,rad,rad/s,rad/s,rad/s,rad/s。 */
+    const float values[10] = {
+        pClassicData->Leg_Data.L0_L,
+        pClassicData->Leg_Data.L0_R,
+        pClassicData->Leg_Data.d_L0_L,
+        pClassicData->Leg_Data.d_L0_R,
+        pClassicData->Leg_Data.phi_0_L,
+        pClassicData->Leg_Data.phi_0_R,
+        pClassicData->Leg_Data.raw_delta_phi_0_L,
+        pClassicData->Leg_Data.raw_delta_phi_0_R,
+        pClassicData->Leg_Data.delta_phi_0_L,
+        pClassicData->Leg_Data.delta_phi_0_R,
+    };
+    int milli[10];
+    for (uint32_t index = 0; index < 10U; ++index)
+        milli[index] = (int)lroundf(values[index] * 1000.0f);
+
+    uart_print("%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,"
+               "%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,"
+               "%c%d.%03d,%c%d.%03d\r\n",
+               milli[0] < 0 ? '-' : ' ', abs(milli[0]) / 1000, abs(milli[0]) % 1000,
+               milli[1] < 0 ? '-' : ' ', abs(milli[1]) / 1000, abs(milli[1]) % 1000,
+               milli[2] < 0 ? '-' : ' ', abs(milli[2]) / 1000, abs(milli[2]) % 1000,
+               milli[3] < 0 ? '-' : ' ', abs(milli[3]) / 1000, abs(milli[3]) % 1000,
+               milli[4] < 0 ? '-' : ' ', abs(milli[4]) / 1000, abs(milli[4]) % 1000,
+               milli[5] < 0 ? '-' : ' ', abs(milli[5]) / 1000, abs(milli[5]) % 1000,
+               milli[6] < 0 ? '-' : ' ', abs(milli[6]) / 1000, abs(milli[6]) % 1000,
+               milli[7] < 0 ? '-' : ' ', abs(milli[7]) / 1000, abs(milli[7]) % 1000,
+               milli[8] < 0 ? '-' : ' ', abs(milli[8]) / 1000, abs(milli[8]) % 1000,
+               milli[9] < 0 ? '-' : ' ', abs(milli[9]) / 1000, abs(milli[9]) % 1000);
 }
 
 
 
 void Motor_Data_Print(Classic_Data_t *pClassicData) {
-    uart_print(
-        "phi1_L:%d.%3d phi4_L:%d.%3d phi1_R:%d.%3d phi4_R:%d.%3d d_phi1L:%d.%3d "
-        "d_phi4L:%d.%3d d_phi1_R:%d.%3d d_phi4R:%d.%3d L_wheel_VEL:%d.%3d "
-        "R_wheel_VEL:%d.%3d\r\n ",
-        (int) (pClassicData->Motor_Data.L1_Motor_POS * 1000) / 1000,
-        (int) (pClassicData->Motor_Data.L1_Motor_POS * 1000) % 1000,
-        (int) (pClassicData->Motor_Data.L2_Motor_POS * 1000) / 1000,
-        (int) (pClassicData->Motor_Data.L2_Motor_POS * 1000) % 1000,
-        (int) (pClassicData->Motor_Data.R1_Motor_POS * 1000) / 1000,
-        (int) (pClassicData->Motor_Data.R1_Motor_POS * 1000) % 1000,
-        (int) (pClassicData->Motor_Data.R2_Motor_POS * 1000) / 1000,
-        (int) (pClassicData->Motor_Data.R2_Motor_POS * 1000) % 1000,
-        (int) (pClassicData->Motor_Data.L1_Motor_VEL * 1000) / 1000,
-        (int) (pClassicData->Motor_Data.L1_Motor_VEL * 1000) % 1000,
-        (int) (pClassicData->Motor_Data.L2_Motor_VEL * 1000) / 1000,
-        (int) (pClassicData->Motor_Data.L2_Motor_VEL * 1000) % 1000,
-        (int) (pClassicData->Motor_Data.R1_Motor_VEL * 1000) / 1000,
-        (int) (pClassicData->Motor_Data.R1_Motor_VEL * 1000) % 1000,
-        (int) (pClassicData->Motor_Data.R2_Motor_VEL * 1000) / 1000,
-        (int) (pClassicData->Motor_Data.R2_Motor_VEL * 1000) % 1000,
-        (int) (pClassicData->Motor_Data.Left_Wheel_Motor_VEL * 1000) / 1000,
-        (int) (pClassicData->Motor_Data.Left_Wheel_Motor_VEL * 1000) % 1000,
-        (int) (pClassicData->Motor_Data.Right_Wheel_Motor_VEL * 1000) / 1000,
-        (int) (pClassicData->Motor_Data.Right_Wheel_Motor_VEL * 1000) % 1000);
-}
+    /* FireWater 纯 CSV，依次为：
+     * phi1_L,phi4_L,phi1_R,phi4_R,
+     * dphi1_L,dphi4_L,dphi1_R,dphi4_R,wheelVel_L,wheelVel_R,
+     * rawP1,rawP2,rawP4,rawP3。
+     * 前四列为送入 VMC 的映射角 rad；第 5~8 列为髋电机原始速度
+     * rad/s；第 9~10 列为处理后的轮速 rad/s；最后四列为达妙直接
+     * 回传的原始髋电机角度 rad。所有髋电机均按左后、左前、右后、
+     * 右前顺序排列。 */
+    const float values[14] = {
+        pClassicData->Motor_Data.L1_Motor_POS,
+        pClassicData->Motor_Data.L2_Motor_POS,
+        pClassicData->Motor_Data.R1_Motor_POS,
+        pClassicData->Motor_Data.R2_Motor_POS,
+        pClassicData->Motor_Data.L1_Motor_VEL,
+        pClassicData->Motor_Data.L2_Motor_VEL,
+        pClassicData->Motor_Data.R1_Motor_VEL,
+        pClassicData->Motor_Data.R2_Motor_VEL,
+        pClassicData->Motor_Data.Left_Wheel_Motor_VEL,
+        pClassicData->Motor_Data.Right_Wheel_Motor_VEL,
+        pClassicData->Motor_Data.L1_Motor_POS - 3.1415926f,
+        pClassicData->Motor_Data.L2_Motor_POS - 6.2831853f,
+        -pClassicData->Motor_Data.R1_Motor_POS - 3.1415926f,
+        -pClassicData->Motor_Data.R2_Motor_POS,
+    };
+    int milli[14];
+    for (uint32_t index = 0; index < 14U; ++index)
+        milli[index] = (int)lroundf(values[index] * 1000.0f);
 
-void Control_Data_Print(Classic_Data_t *pClassicData) {
-    // 计算每个控制量的绝对值
-    float fw_l_abs = 0.0f, fw_r_abs = 0.0f, tp_l_abs = 0.0f, tp_r_abs = 0.0f;
-    float t1_l_abs = 0.0f, t2_l_abs = 0.0f, t1_r_abs = 0.0f, t2_r_abs = 0.0f;
-
-    arm_abs_f32(&pClassicData->Contronller_Data.Fw_L, &fw_l_abs, 1);
-    arm_abs_f32(&pClassicData->Contronller_Data.Fw_R, &fw_r_abs, 1);
-    arm_abs_f32(&pClassicData->Contronller_Data.Tp_L, &tp_l_abs, 1);
-    arm_abs_f32(&pClassicData->Contronller_Data.Tp_R, &tp_r_abs, 1);
-    arm_abs_f32(&pClassicData->Contronller_Data.T1_L, &t1_l_abs, 1);
-    arm_abs_f32(&pClassicData->Contronller_Data.T2_L, &t2_l_abs, 1);
-    arm_abs_f32(&pClassicData->Contronller_Data.T1_R, &t1_r_abs, 1);
-    arm_abs_f32(&pClassicData->Contronller_Data.T2_R, &t2_r_abs, 1);
-
-    // 计算每个控制量的整数部分
-    int fw_l_int = (int) (pClassicData->Contronller_Data.Fw_L * 1000) / 1000;
-    int fw_r_int = (int) (pClassicData->Contronller_Data.Fw_R * 1000) / 1000;
-    int tp_l_int = (int) (pClassicData->Contronller_Data.Tp_L * 1000) / 1000;
-    int tp_r_int = (int) (pClassicData->Contronller_Data.Tp_R * 1000) / 1000;
-    int t1_l_int = (int) (pClassicData->Contronller_Data.T1_L * 1000) / 1000;
-    int t2_l_int = (int) (pClassicData->Contronller_Data.T2_L * 1000) / 1000;
-    int t1_r_int = (int) (pClassicData->Contronller_Data.T1_R * 1000) / 1000;
-    int t2_r_int = (int) (pClassicData->Contronller_Data.T2_R * 1000) / 1000;
-
-    // 计算每个控制量的小数部分
-    int fw_l_dec = (int) (fw_l_abs * 1000) % 1000;
-    int fw_r_dec = (int) (fw_r_abs * 1000) % 1000;
-    int tp_l_dec = (int) (tp_l_abs * 1000) % 1000;
-    int tp_r_dec = (int) (tp_r_abs * 1000) % 1000;
-    int t1_l_dec = (int) (t1_l_abs * 1000) % 1000;
-    int t2_l_dec = (int) (t2_l_abs * 1000) % 1000;
-    int t1_r_dec = (int) (t1_r_abs * 1000) % 1000;
-    int t2_r_dec = (int) (t2_r_abs * 1000) % 1000;
-
-    // 处理符号：当整数部分为0但原始值为负时，手动输出负号
-    char fw_l_sign = (fw_l_int == 0 && pClassicData->Contronller_Data.Fw_L < 0.0f) ? '-' : ' ';
-    char fw_r_sign = (fw_r_int == 0 && pClassicData->Contronller_Data.Fw_R < 0.0f) ? '-' : ' ';
-    char tp_l_sign = (tp_l_int == 0 && pClassicData->Contronller_Data.Tp_L < 0.0f) ? '-' : ' ';
-    char tp_r_sign = (tp_r_int == 0 && pClassicData->Contronller_Data.Tp_R < 0.0f) ? '-' : ' ';
-    char t1_l_sign = (t1_l_int == 0 && pClassicData->Contronller_Data.T1_L < 0.0f) ? '-' : ' ';
-    char t2_l_sign = (t2_l_int == 0 && pClassicData->Contronller_Data.T2_L < 0.0f) ? '-' : ' ';
-    char t1_r_sign = (t1_r_int == 0 && pClassicData->Contronller_Data.T1_R < 0.0f) ? '-' : ' ';
-    char t2_r_sign = (t2_r_int == 0 && pClassicData->Contronller_Data.T2_R < 0.0f) ? '-' : ' ';
-
-    // 打印输出，按照Fw_L,Fw_R,Tp_L,Tp_R,T1_L,T2_L,T1_R,T2_R顺序
-    uart_print("%c%d.%2d,%c%d.%2d,%c%d.%2d,%c%d.%2d,%c%d.%2d,%c%d.%2d,%c%d.%2d,%c%d.%2d\r\n",
-               fw_l_sign, fw_l_int, fw_l_dec,
-               fw_r_sign, fw_r_int, fw_r_dec,
-               tp_l_sign, tp_l_int, tp_l_dec,
-               tp_r_sign, tp_r_int, tp_r_dec,
-               t1_l_sign, t1_l_int, t1_l_dec,
-               t2_l_sign, t2_l_int, t2_l_dec,
-               t1_r_sign, t1_r_int, t1_r_dec,
-               t2_r_sign, t2_r_int, t2_r_dec);
+    uart_print("%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,"
+               "%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,"
+               "%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,"
+               "%c%d.%03d,%c%d.%03d\r\n",
+               milli[0] < 0 ? '-' : ' ', abs(milli[0]) / 1000, abs(milli[0]) % 1000,
+               milli[1] < 0 ? '-' : ' ', abs(milli[1]) / 1000, abs(milli[1]) % 1000,
+               milli[2] < 0 ? '-' : ' ', abs(milli[2]) / 1000, abs(milli[2]) % 1000,
+               milli[3] < 0 ? '-' : ' ', abs(milli[3]) / 1000, abs(milli[3]) % 1000,
+               milli[4] < 0 ? '-' : ' ', abs(milli[4]) / 1000, abs(milli[4]) % 1000,
+               milli[5] < 0 ? '-' : ' ', abs(milli[5]) / 1000, abs(milli[5]) % 1000,
+               milli[6] < 0 ? '-' : ' ', abs(milli[6]) / 1000, abs(milli[6]) % 1000,
+               milli[7] < 0 ? '-' : ' ', abs(milli[7]) / 1000, abs(milli[7]) % 1000,
+               milli[8] < 0 ? '-' : ' ', abs(milli[8]) / 1000, abs(milli[8]) % 1000,
+               milli[9] < 0 ? '-' : ' ', abs(milli[9]) / 1000, abs(milli[9]) % 1000,
+               milli[10] < 0 ? '-' : ' ', abs(milli[10]) / 1000, abs(milli[10]) % 1000,
+               milli[11] < 0 ? '-' : ' ', abs(milli[11]) / 1000, abs(milli[11]) % 1000,
+               milli[12] < 0 ? '-' : ' ', abs(milli[12]) / 1000, abs(milli[12]) % 1000,
+               milli[13] < 0 ? '-' : ' ', abs(milli[13]) / 1000, abs(milli[13]) % 1000);
 }
 
 void IMU_Data_Print(Classic_Data_t *pClassicData) {
-    uart_print("roll:%d.%3d pitch:%d.%3d yaw:%d.%3d delta_roll:%d.%3d "
-               "delta_pitch:%d.%3d delta_yaw:%d.%3d\r\n ",
-               (int) (pClassicData->IMU_Data.roll * 1000) / 1000,
-               (int) (pClassicData->IMU_Data.roll * 1000) % 1000,
-               (int) (pClassicData->IMU_Data.pitch * 1000) / 1000,
-               (int) (pClassicData->IMU_Data.pitch * 1000) % 1000,
-               (int) (pClassicData->IMU_Data.yaw * 1000) / 1000,
-               (int) (pClassicData->IMU_Data.yaw * 1000) % 1000,
-               (int) (pClassicData->IMU_Data.delta_roll * 1000) / 1000,
-               (int) (pClassicData->IMU_Data.delta_roll * 1000) % 1000,
-               (int) (pClassicData->IMU_Data.delta_pitch * 1000) / 1000,
-               (int) (pClassicData->IMU_Data.delta_pitch * 1000) % 1000,
-               (int) (pClassicData->IMU_Data.delta_yaw * 1000) / 1000,
-               (int) (pClassicData->IMU_Data.delta_yaw * 1000) % 1000);
+    /* FireWater CSV: roll,pitch,yaw,droll,dpitch,dyaw,ax,ay,az,accel_v,gimbal_yaw,gimbal_dyaw。
+     * 这是安装轴映射后的控制数据，不是 HI14 原始字段：pitch/ dpitch
+     * 为低头正；yaw/dyaw 不取反，实车左转正。
+     * ax/ay/az 为 HI91 原始三轴加速度（g）；accel_v 为旋转并减重力后的竖直加速度（m/s²）。
+     * 第 11 列 gimbal_yaw 为 0x82 回传的云台相对底盘角度（rad，左转为正）。
+     * 未收到或角度超出协议范围时打印 0.000；有效时显示最近一次收到的角度。 */
+    const auto &gimbal = pClassicData->Gimbal_Data;
+    const int gimbal_yaw_milli = gimbal.yaw_received && fabsf(gimbal.yaw.yaw) <= 3.141593f
+        ? (int)lroundf(gimbal.yaw.yaw * 1000.0f) : 0;
+    const int value_milli[12] = {
+        (int)lroundf(pClassicData->IMU_Data.roll * 1000.0f),
+        (int)lroundf(pClassicData->IMU_Data.pitch * 1000.0f),
+        (int)lroundf(pClassicData->IMU_Data.yaw * 1000.0f),
+        (int)lroundf(pClassicData->IMU_Data.delta_roll * 1000.0f),
+        (int)lroundf(pClassicData->IMU_Data.delta_pitch * 1000.0f),
+        (int)lroundf(pClassicData->IMU_Data.delta_yaw * 1000.0f),
+        (int)lroundf(pClassicData->IMU_Data.accel[0] * 1000.0f),
+        (int)lroundf(pClassicData->IMU_Data.accel[1] * 1000.0f),
+        (int)lroundf(pClassicData->IMU_Data.accel[2] * 1000.0f),
+        (int)lroundf(pClassicData->IMU_Data.accel_v * 1000.0f),
+        gimbal_yaw_milli,
+        gimbal.yaw_received ? (int)lroundf(gimbal.yaw.delta_yaw * 1000.0f) : 0,
+    };
+    uart_print("%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,"
+               "%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d\r\n",
+               value_milli[0] < 0 ? '-' : ' ', abs(value_milli[0]) / 1000, abs(value_milli[0]) % 1000,
+               value_milli[1] < 0 ? '-' : ' ', abs(value_milli[1]) / 1000, abs(value_milli[1]) % 1000,
+               value_milli[2] < 0 ? '-' : ' ', abs(value_milli[2]) / 1000, abs(value_milli[2]) % 1000,
+               value_milli[3] < 0 ? '-' : ' ', abs(value_milli[3]) / 1000, abs(value_milli[3]) % 1000,
+               value_milli[4] < 0 ? '-' : ' ', abs(value_milli[4]) / 1000, abs(value_milli[4]) % 1000,
+               value_milli[5] < 0 ? '-' : ' ', abs(value_milli[5]) / 1000, abs(value_milli[5]) % 1000,
+               value_milli[6] < 0 ? '-' : ' ', abs(value_milli[6]) / 1000, abs(value_milli[6]) % 1000,
+               value_milli[7] < 0 ? '-' : ' ', abs(value_milli[7]) / 1000, abs(value_milli[7]) % 1000,
+               value_milli[8] < 0 ? '-' : ' ', abs(value_milli[8]) / 1000, abs(value_milli[8]) % 1000,
+               value_milli[9] < 0 ? '-' : ' ', abs(value_milli[9]) / 1000, abs(value_milli[9]) % 1000,
+               value_milli[10] < 0 ? '-' : ' ', abs(value_milli[10]) / 1000, abs(value_milli[10]) % 1000,
+               value_milli[11] < 0 ? '-' : ' ', abs(value_milli[11]) / 1000, abs(value_milli[11]) % 1000);
 }
 
-void Classic_Data_Update(Classic_Data_t *pClassicData) {
-    pClassicData->IMU_Data.roll = angle_to_rad(INS.Roll);
-    pClassicData->IMU_Data.pitch = angle_to_rad(INS.Pitch);
-    pClassicData->IMU_Data.yaw = angle_to_rad(INS.Yaw);
-    pClassicData->Motor_Data.L1_Motor_POS =
-            (DM_8009P1.data.position_rad / 3.50f * 3.14f) + 3.14f;
-    pClassicData->Motor_Data.L2_Motor_POS =
-            (DM_8009P2.data.position_rad / 3.50f * 3.14f) + 6.28f;
-    pClassicData->Motor_Data.R1_Motor_POS =
-            -(DM_8009P4.data.position_rad / 3.50f * 3.14f) - 3.14f;
-    pClassicData->Motor_Data.R2_Motor_POS =
-            -(DM_8009P3.data.position_rad / 3.50f * 3.14f);
-    pClassicData->Motor_Data.L1_Motor_VEL = DM_8009P1.data.velocity_rad_s;
-    pClassicData->Motor_Data.L2_Motor_VEL = DM_8009P2.data.velocity_rad_s;
-    pClassicData->Motor_Data.R1_Motor_VEL = DM_8009P4.data.velocity_rad_s;
-    pClassicData->Motor_Data.R2_Motor_VEL = DM_8009P3.data.velocity_rad_s;
-    pClassicData->Motor_Data.Left_Wheel_Motor_VEL =
-            -(DM_3519L.data.velocity_rad_s / 16.8f * 19.2f + 0.048f);
-    pClassicData->Motor_Data.Right_Wheel_Motor_VEL =
-            (DM_3519R.data.velocity_rad_s / 16.8f * 19.2f + 0.048f);
+void LegLengthPID_Data_Print(Classic_Data_t *pClassicData) {
+    /* FireWater CSV：目标L0、左L0、右L0、左F0、右F0、左纯PID、右纯PID。前3列 m，其余 N。 */
+    float pid_left_n, pid_right_n;
+    LegControl_GetLengthPidForce(&pid_left_n, &pid_right_n);
+    const float values[] = {
+        pClassicData->Target_Data.Target_LegLong,
+        pClassicData->Leg_Data.L0_L,
+        pClassicData->Leg_Data.L0_R,
+        pClassicData->Contronller_Data.F0_L,
+        pClassicData->Contronller_Data.F0_R,
+        pid_left_n,
+        pid_right_n,
+    };
+    int milli[7];
+    for (uint32_t index = 0; index < 7U; ++index)
+        milli[index] = (int)lroundf(values[index] * 1000.0f);
 
-    // 计算时间差（微秒转秒），添加除零保护
-    float time_diff = (pClassicData->Data_Time.imu_time -
-                       pClassicData->Data_Time.last_imu_time) *
-                      1e-6f;
-    if (time_diff > 1e-6f) {
-        // ====== 角速度计算（弧度制，带 ±π 跳变处理） ======
-        float roll_change = pClassicData->IMU_Data.roll -
-                            pClassicData->IMU_Data.last_roll;
-        if (roll_change > 3.14159f)
-            roll_change -= 6.28318f;
-        else if (roll_change < -3.14159f)
-            roll_change += 6.28318f;
-        pClassicData->IMU_Data.delta_roll =
-                a * roll_change / time_diff +
-                (1 - a) * pClassicData->IMU_Data.delta_roll;
-        pClassicData->IMU_Data.last_roll = pClassicData->IMU_Data.roll;
-        float pitch_change =
-                pClassicData->IMU_Data.pitch - pClassicData->IMU_Data.last_pitch;
-        if (pitch_change > 3.14159f)
-            pitch_change -= 6.28318f;
-        else if (pitch_change < -3.14159f)
-            pitch_change += 6.28318f;
-        pClassicData->IMU_Data.delta_pitch =
-                a * pitch_change / time_diff +
-                (1 - a) * pClassicData->IMU_Data.delta_pitch;
+    uart_print("%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d\r\n",
+               milli[0] < 0 ? '-' : ' ', abs(milli[0]) / 1000, abs(milli[0]) % 1000,
+               milli[1] < 0 ? '-' : ' ', abs(milli[1]) / 1000, abs(milli[1]) % 1000,
+               milli[2] < 0 ? '-' : ' ', abs(milli[2]) / 1000, abs(milli[2]) % 1000,
+               milli[3] < 0 ? '-' : ' ', abs(milli[3]) / 1000, abs(milli[3]) % 1000,
+               milli[4] < 0 ? '-' : ' ', abs(milli[4]) / 1000, abs(milli[4]) % 1000,
+               milli[5] < 0 ? '-' : ' ', abs(milli[5]) / 1000, abs(milli[5]) % 1000,
+               milli[6] < 0 ? '-' : ' ', abs(milli[6]) / 1000, abs(milli[6]) % 1000);
+}
 
-        float yaw_change =
-                pClassicData->IMU_Data.yaw - pClassicData->IMU_Data.last_yaw;
-        if (yaw_change > 3.14159f)
-            yaw_change -= 6.28318f;
-        else if (yaw_change < -3.14159f)
-            yaw_change += 6.28318f;
-        pClassicData->IMU_Data.delta_yaw =
-                a * yaw_change / time_diff + (1 - a) * pClassicData->IMU_Data.delta_yaw;
-    } else {
-        pClassicData->IMU_Data.delta_roll = 0.0f;
-        pClassicData->IMU_Data.delta_pitch = 0.0f;
-        pClassicData->IMU_Data.delta_yaw = 0.0f;
+void LQR_State_Data_Print(Classic_Data_t *pClassicData) {
+    /* 与 LQR_K_CalculateWithGain 内的 state[10] 完全一致的构造：
+     * 只读状态、不改变任何控制量。
+     * 末尾两列用于与第 1 列 d_x_err 对比：KF 实际速度观测 z[1] 的
+     * 双侧平均值，以及 KF 后验速度状态 x[1] 的双侧平均值；最后一列为
+     * 原始车身 pitch（IMU_Data.pitch），便于和第 9 列的带符号误差对照。 */
+    const float x_pos_lqr = fminf(fmaxf(pClassicData->States_Data.X_pos, -4.00f), 4.00f);
+    const float values[17] = {
+        x_pos_lqr,
+        pClassicData->States_Data.d_x_err,
+        pClassicData->States_Data.yaw_err,
+        pClassicData->States_Data.d_yaw_err,
+        pClassicData->States_Data.theta_L - theta_L_ref,
+        pClassicData->States_Data.d_theta_L - d_theta_L_ref,
+        pClassicData->States_Data.theta_R - theta_R_ref,
+        pClassicData->States_Data.d_theta_R - d_theta_R_ref,
+        -(pClassicData->States_Data.theta - theta_ref),
+        -(pClassicData->States_Data.d_theta - d_theta_ref),
+        pClassicData->Motor_Data.Left_Wheel_Motor_VEL,
+        pClassicData->Motor_Data.Right_Wheel_Motor_VEL,
+        pClassicData->Contronller_Data.Fw_L,
+        pClassicData->Contronller_Data.Fw_R,
+        (Wheel_Kalman_L.z[1] + Wheel_Kalman_R.z[1]) * 0.5f,
+        (Wheel_Kalman_L.x[1] + Wheel_Kalman_R.x[1]) * 0.5f,
+        pClassicData->IMU_Data.pitch,
+    };
+    int milli[17];
+    for (uint32_t index = 0; index < 17U; ++index)
+        milli[index] = (int)lroundf(values[index] * 1000.0f);
+
+    uart_print("%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,"
+               "%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,"
+               "%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,"
+               "%c%d.%03d,%c%d.%03d,%c%d.%03d\r\n",
+               milli[0] < 0 ? '-' : ' ', abs(milli[0]) / 1000, abs(milli[0]) % 1000,
+               milli[1] < 0 ? '-' : ' ', abs(milli[1]) / 1000, abs(milli[1]) % 1000,
+               milli[2] < 0 ? '-' : ' ', abs(milli[2]) / 1000, abs(milli[2]) % 1000,
+               milli[3] < 0 ? '-' : ' ', abs(milli[3]) / 1000, abs(milli[3]) % 1000,
+               milli[4] < 0 ? '-' : ' ', abs(milli[4]) / 1000, abs(milli[4]) % 1000,
+               milli[5] < 0 ? '-' : ' ', abs(milli[5]) / 1000, abs(milli[5]) % 1000,
+               milli[6] < 0 ? '-' : ' ', abs(milli[6]) / 1000, abs(milli[6]) % 1000,
+               milli[7] < 0 ? '-' : ' ', abs(milli[7]) / 1000, abs(milli[7]) % 1000,
+               milli[8] < 0 ? '-' : ' ', abs(milli[8]) / 1000, abs(milli[8]) % 1000,
+               milli[9] < 0 ? '-' : ' ', abs(milli[9]) / 1000, abs(milli[9]) % 1000,
+               milli[10] < 0 ? '-' : ' ', abs(milli[10]) / 1000, abs(milli[10]) % 1000,
+               milli[11] < 0 ? '-' : ' ', abs(milli[11]) / 1000, abs(milli[11]) % 1000,
+               milli[12] < 0 ? '-' : ' ', abs(milli[12]) / 1000, abs(milli[12]) % 1000,
+               milli[13] < 0 ? '-' : ' ', abs(milli[13]) / 1000, abs(milli[13]) % 1000,
+               milli[14] < 0 ? '-' : ' ', abs(milli[14]) / 1000, abs(milli[14]) % 1000,
+               milli[15] < 0 ? '-' : ' ', abs(milli[15]) / 1000, abs(milli[15]) % 1000,
+               milli[16] < 0 ? '-' : ' ', abs(milli[16]) / 1000, abs(milli[16]) % 1000);
+}
+
+void Kalman_Data_Print(Classic_Data_t *pClassicData, float cal_dt) {
+    /* FireWater 纯 CSV，所有值均为“已经实际送入/取自 KF”的数值，按列为：
+     *  0 phiKF_L, 1 dphiKF_L, 2 L_L, 3 dL_L, 4 wheelVelKF_L,
+     *  5 phiKF_R, 6 dphiKF_R, 7 L_R, 8 dL_R, 9 wheelVelKF_R,
+     * 10 pKF_L,11 vKF_L,12 pKF_R,13 vKF_R,
+     * 14 pKF_avg,15 vKF_avg,
+     * 16 wheelLinear_L,17 wheelLinear_R,18 wheelLinear_avg,
+     * 19 X_pos(K 实际使用的位移误差),20 d_x_err(K 实际使用的速度误差)。
+     * phiKF/dphiKF 是 VMC 车身系后摆正，KF 不使用 pitch 数据。
+     * wheelLinear 是仅用轮端角速度乘轮半径得到的线速度，不含腿项或 KF。 */
+    const float p_kf_avg = (Wheel_Kalman_L.x[0] + Wheel_Kalman_R.x[0]) * 0.5f;
+    const float v_kf_avg = (Wheel_Kalman_L.x[1] + Wheel_Kalman_R.x[1]) * 0.5f;
+    const float wheel_linear_l =
+            pClassicData->Motor_Data.Left_Wheel_Motor_VEL * WHEEL_RADIUS;
+    const float wheel_linear_r =
+            pClassicData->Motor_Data.Right_Wheel_Motor_VEL * WHEEL_RADIUS;
+    const float values[21] = {
+        pClassicData->Leg_Data.phi_0_L,
+        pClassicData->Leg_Data.delta_phi_0_L,
+        pClassicData->Leg_Data.L0_L,
+        pClassicData->Leg_Data.d_L0_L,
+        pClassicData->Motor_Data.Left_Wheel_Motor_VEL,
+        pClassicData->Leg_Data.phi_0_R,
+        pClassicData->Leg_Data.delta_phi_0_R,
+        pClassicData->Leg_Data.L0_R,
+        pClassicData->Leg_Data.d_L0_R,
+        pClassicData->Motor_Data.Right_Wheel_Motor_VEL,
+        Wheel_Kalman_L.x[0],
+        Wheel_Kalman_L.x[1],
+        Wheel_Kalman_R.x[0],
+        Wheel_Kalman_R.x[1],
+        p_kf_avg,
+        v_kf_avg,
+        wheel_linear_l,
+        wheel_linear_r,
+        (wheel_linear_l + wheel_linear_r) * 0.5f,
+        pClassicData->States_Data.X_pos,
+        pClassicData->States_Data.d_x_err,
+    };
+
+    char line[512];
+    size_t used = 0U;
+    for (uint32_t index = 0; index < 21U; ++index) {
+        const int milli = (int)lroundf(values[index] * 1000.0f);
+        const int written = snprintf(line + used, sizeof(line) - used,
+                                     "%c%d.%03d%s",
+                                     milli < 0 ? '-' : ' ', abs(milli) / 1000,
+                                     abs(milli) % 1000,
+                                     (index == 20U) ? "\r\n" : ",");
+        if (written < 0 || (size_t)written >= (sizeof(line) - used)) {
+            return;  // 行缓冲不足时宁可丢弃本帧，避免输出截断 CSV
+        }
+        used += (size_t)written;
     }
-    pClassicData->States_Data.d_X =
-            (pClassicData->Motor_Data.Left_Wheel_Motor_VEL * -0.08f);
-    pClassicData->States_Data.X_pos =
-            pClassicData->States_Data.X_pos + ((pClassicData->States_Data.d_X - d_X_ref) / 1000.f);
-    if (pClassicData->States_Data.X_pos > -5.0f)
-      pClassicData->States_Data.X_pos = -5.0f;
-    if (pClassicData->States_Data.X_pos < -15.0f)
-      pClassicData->States_Data.X_pos = -15.0f;
-
-    pClassicData->States_Data.d_yaw = pClassicData->IMU_Data.delta_yaw + 0.0023f;
-    pClassicData->States_Data.yaw +=
-            (pClassicData->States_Data.d_yaw - d_yaw_ref) / 1000.f;
-    pClassicData->States_Data.theta_L =
-            +1.5708f - pClassicData->Leg_Data.phi_0_L - pClassicData->IMU_Data.pitch;
-    pClassicData->States_Data.d_theta_L = -pClassicData->Leg_Data.delta_phi_0_L -
-                                          pClassicData->IMU_Data.delta_pitch;
-    pClassicData->States_Data.theta_R =
-            +1.5708f - pClassicData->Leg_Data.phi_0_R - pClassicData->IMU_Data.pitch;
-    pClassicData->States_Data.d_theta_R = -pClassicData->Leg_Data.delta_phi_0_R -
-                                          pClassicData->IMU_Data.delta_pitch;
-    pClassicData->States_Data.theta = pClassicData->IMU_Data.pitch;
-    pClassicData->States_Data.d_theta = pClassicData->IMU_Data.delta_pitch;
+    uart_print("%s", line);
 }
 
 void State_Data_Print(Classic_Data_t *pClassicData) {
@@ -899,6 +1271,10 @@ void State_Data_Print(Classic_Data_t *pClassicData) {
     int theta_dec = (int) (theta_abs * 1000) % 1000;
     int d_theta_dec = (int) (d_theta_abs * 1000) % 1000;
 
+    // 限幅后的轮端扭矩指令，使用底盘坐标，单位 N·m。
+    const int fw_l_milli = (int)lroundf(pClassicData->Contronller_Data.Fw_L * 1000.0f);
+    const int fw_r_milli = (int)lroundf(pClassicData->Contronller_Data.Fw_R * 1000.0f);
+
     // 处理符号：当整数部分为0但原始值为负时，手动输出负号
     char x_pos_sign =
             (x_pos_int == 0 && pClassicData->States_Data.X_pos < 0.0f) ? '-' : ' ';
@@ -932,83 +1308,15 @@ void State_Data_Print(Classic_Data_t *pClassicData) {
                 : ' ';
 
     // 打印输出，手动处理负号
-    uart_print("%c%d.%d,%c%d.%d,%c%d.%d,%c%d.%d,%c%d.%d,%c%d.%d,%c%d.%d,%c%d.%d,%"
-               "c%d.%d,%c%d.%d\r\n",
+    uart_print("%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d,%"
+               "c%d.%03d,%c%d.%03d,%c%d.%03d,%c%d.%03d\r\n",
                x_pos_sign, x_pos_int, x_pos_dec, d_x_sign, d_x_int, d_x_dec,
                yaw_sign, yaw_int, yaw_dec, d_yaw_sign, d_yaw_int, d_yaw_dec,
                theta_l_sign, theta_l_int, theta_l_dec, d_theta_l_sign,
                d_theta_l_int, d_theta_l_dec, theta_r_sign, theta_r_int,
                theta_r_dec, d_theta_r_sign, d_theta_r_int, d_theta_r_dec,
                theta_sign, theta_int, theta_dec, d_theta_sign, d_theta_int,
-               d_theta_dec);
-}
-
-// 输出限幅（VMC 之后）：T1/T2；Fw 不经过 VMC，也在此限幅
-static void LQR_K_CalculateWithGain(Classic_Data_t *pClassicData,
-                                     K_Fixed_Leg_t gain) {
-    /* K 矩阵对应 [x, dx, yaw, dyaw, thetaL, dthetaL,
-     * thetaR, dthetaR, pitch, dpitch] 十维状态。 */
-    float states[10] = {
-        pClassicData->States_Data.X_pos,
-        pClassicData->States_Data.d_x_err,
-        pClassicData->States_Data.yaw_err,
-        pClassicData->States_Data.d_yaw_err,
-        pClassicData->States_Data.theta_L - theta_L_ref,
-        pClassicData->States_Data.d_theta_L - d_theta_L_ref,
-        pClassicData->States_Data.theta_R - theta_R_ref,
-        pClassicData->States_Data.d_theta_R - d_theta_R_ref,
-        -(pClassicData->States_Data.theta - theta_ref),
-        -(pClassicData->States_Data.d_theta - d_theta_ref)
-    };
-    float control[4] = {0.0f};
-    arm_matrix_instance_f32 K = {4, 10, &gain[0][0]};
-    arm_matrix_instance_f32 state = {10, 1, states};
-    arm_matrix_instance_f32 output = {4, 1, control};
-    arm_mat_mult_f32(&K, &state, &output);
-
-    pClassicData->Contronller_Data.Fw_L = control[0];
-    pClassicData->Contronller_Data.Fw_R = control[1];
-    pClassicData->Contronller_Data.Tp_L = control[2];
-    pClassicData->Contronller_Data.Tp_R = control[3];
-}
-
-void LQR_K_Calculate150(Classic_Data_t *pClassicData) {
-    LQR_K_CalculateWithGain(pClassicData, K_Fixed_Leg150);
-}
-
-void LQR_K_Calculate250(Classic_Data_t *pClassicData) {
-    LQR_K_CalculateWithGain(pClassicData, K_Fixed_Leg250);
-}
-
-void LQR_K_Calculate350(Classic_Data_t *pClassicData) {
-    LQR_K_CalculateWithGain(pClassicData, K_Fixed_Leg350);
-}
-
-void Controler_Limit(Classic_Data_t *pClassicData) {
-  // Fw 限幅：±6.0 N（轮子力，不经过 VMC）
-  if (pClassicData->Contronller_Data.Fw_L > 6.0f)
-    pClassicData->Contronller_Data.Fw_L = 6.0f;
-  if (pClassicData->Contronller_Data.Fw_L < -6.0f)
-    pClassicData->Contronller_Data.Fw_L = -6.0f;
-  if (pClassicData->Contronller_Data.Fw_R > 6.0f)
-    pClassicData->Contronller_Data.Fw_R = 6.0f;
-  if (pClassicData->Contronller_Data.Fw_R < -6.0f)
-    pClassicData->Contronller_Data.Fw_R = -6.0f;
-  // T1/T2 限幅：±20.5 N·m
-  if (pClassicData->Contronller_Data.T1_L > 20.5f)
-    pClassicData->Contronller_Data.T1_L = 20.5f;
-  if (pClassicData->Contronller_Data.T1_L < -20.5f)
-    pClassicData->Contronller_Data.T1_L = -20.5f;
-  if (pClassicData->Contronller_Data.T1_R > 20.5f)
-    pClassicData->Contronller_Data.T1_R = 20.5f;
-  if (pClassicData->Contronller_Data.T1_R < -20.5f)
-    pClassicData->Contronller_Data.T1_R = -20.5f;
-  if (pClassicData->Contronller_Data.T2_L > 20.5f)
-    pClassicData->Contronller_Data.T2_L = 20.5f;
-  if (pClassicData->Contronller_Data.T2_L < -20.5f)
-    pClassicData->Contronller_Data.T2_L = -20.5f;
-  if (pClassicData->Contronller_Data.T2_R > 20.5f)
-    pClassicData->Contronller_Data.T2_R = 20.5f;
-  if (pClassicData->Contronller_Data.T2_R < -20.5f)
-    pClassicData->Contronller_Data.T2_R = -20.5f;
+               d_theta_dec,
+               fw_l_milli < 0 ? '-' : ' ', abs(fw_l_milli) / 1000, abs(fw_l_milli) % 1000,
+               fw_r_milli < 0 ? '-' : ' ', abs(fw_r_milli) / 1000, abs(fw_r_milli) % 1000);
 }

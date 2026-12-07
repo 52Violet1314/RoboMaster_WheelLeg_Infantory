@@ -1,100 +1,68 @@
 #include "app_Remote_Task.hpp"
 #include "app_Data_Task.hpp"
-#include "CalculateTask.hpp"
 #include "FreeRTOS.h"
-#include "app_motor.h"
 #include "task.h"
-#include "event_groups.h"
-#include "main.h"
-#include "usart.h"
-#include "tim.h"
 #include "bsp_UART.h"
 #include <cstdint>
 
-float Gimbal_Yaw_Vel = 0.0f;
-float Gimbal_Pitch_Vel = 0.0f;
+static int16_t Remote_ApplyStickDeadzone(int16_t channel) {
+    return (channel > 5 || channel < -5) ? channel : 0;
+}
+
+static void Remote_ParseControlSnapshot(Remote_ControlSnapshot_t *snapshot,
+                                        const SBUS_Data_t *sbus) {
+    constexpr float kRemoteChannelFullScale = 783.0f;
+    constexpr float kCommandFullScale = 4.0f;
+    /* 新减速比下 3519 额定轮端转速对应约 2.92 m/s；2.5 m/s 留有持续
+     * 输出余量，同时仍允许遥控满杆获得足够的行驶速度。 */
+    constexpr float kLongitudinalVelocityFullScaleMps = 2.5f;
+
+    snapshot->target_yaw_vel =
+            Remote_ApplyStickDeadzone(sbus->Channel[0]) /
+            kRemoteChannelFullScale * kCommandFullScale;
+    snapshot->target_gimbal_pitch_vel =
+            Remote_ApplyStickDeadzone(sbus->Channel[1]) /
+            kRemoteChannelFullScale * kCommandFullScale;
+    snapshot->target_x_vel =
+            Remote_ApplyStickDeadzone(sbus->Channel[2]) /
+            kRemoteChannelFullScale * kLongitudinalVelocityFullScaleMps;
+    snapshot->target_y_vel =
+            Remote_ApplyStickDeadzone(sbus->Channel[3]) /
+            kRemoteChannelFullScale * kCommandFullScale;
+    snapshot->target_gyro_speed =
+            Remote_ApplyStickDeadzone(sbus->Channel[4]) /
+            kRemoteChannelFullScale * kCommandFullScale;
+    snapshot->leg_length_channel = sbus->Channel[5];
+    snapshot->step_climb_enable = (sbus->Channel[6] >= 100) ? 1U : 0U;
+    snapshot->lqr_enable = (sbus->Channel[7] > 100) ? 1U : 0U;
+    snapshot->gyro_mode_enable = (sbus->Channel[8] > 100) ? 1U : 0U;
+    snapshot->total_enable = (sbus->Channel[9] >= 100) ? 1U : 0U;
+    snapshot->autoaim_requested = (sbus->Channel[8] > 100) ? 1U : 0U;
+}
 
 void app_Remote_Task(void *pvParameters) {
-    DM_Motor_Init(&DM_3507, 0x057, DM_MOTOR_MODE_SPEED, &hfdcan2);
-    DM_Motor_Init(&DM_4310, 0x058, DM_MOTOR_MODE_SPEED, &hfdcan2);
-    vTaskDelay(pdMS_TO_TICKS(1));
-    DM_Motor_Init(&DM_3519_Gimbal_Pitch, 0x011, DM_MOTOR_MODE_SPEED, &hfdcan3);
-    vTaskDelay(pdMS_TO_TICKS(1));
-    DM_Motor_Init(&DM_3519_Shoot_L, 0x012, DM_MOTOR_MODE_SPEED, &hfdcan3);
-    vTaskDelay(pdMS_TO_TICKS(1));
-    DM_Motor_Init(&DM_3519_Shoot_R, 0x013, DM_MOTOR_MODE_SPEED, &hfdcan3);
-    uint8_t Ammo_Push_Flag = 0;
-    // DM_Motor_Speed_Control(&DM_3507, 3.14f);
-    // DM_Motor_Speed_Control(&DM_4310, 3.14f);
+    TickType_t xLastWakeTime = xTaskGetTickCount();
+    Remote_ControlSnapshot_t remote_snapshot = {};
+    (void)pvParameters;
     while (1) {
-        Classic_Data_t *Classic_Data = (Classic_Data_t *) pvParameters;
-        xEventGroupWaitBits(DataGroup, SBUS_DATA_READY_BIT, pdTRUE, pdTRUE, portMAX_DELAY);
-        // uart_print("Remote_Task\r\n");
-        // taskENTER_CRITICAL();
-        SBUS_Frame_Parse_From_Buffer(&sbus_ring_buffer, &SBUS_Data);
-        // if (SBUS_Data.Channel[8] < -100) {
-        //     Classic_Data->Target_Data.Target_LegLong = 0.150f;
-        // }
-        // else if (SBUS_Data.Channel[8] > 100) {
-        //     Classic_Data->Target_Data.Target_LegLong = 0.400f;
-        // }
-        // else {
-        //     Classic_Data->Target_Data.Target_LegLong = 0.275f;
-        // }
-        if(SBUS_Data.Channel[9] < -100)
-        {
-            DM_Motor_MIT_Control(&DM_8009P1, 0.0f, 0.0f, 0.0f, 0.0f, 0); 
-            DM_Motor_MIT_Control(&DM_8009P2, 0.0f, 0.0f, 0.0f, 0.0f, 0); 
-            DM_Motor_MIT_Control(&DM_8009P4, 0.0f, 0.0f, 0.0f, 0.0f, 0); 
-            DM_Motor_MIT_Control(&DM_8009P3, 0.0f, 0.0f, 0.0f, 0.0f, 0); 
-            DM_Motor_MIT_Control(&DM_3519L, 0.0f, 0.0f, 0.0f, 0.0f, 0); 
-            DM_Motor_MIT_Control(&DM_3519R, 0.0f, 0.0f, 0.0f, 0.0f, 0); 
+        /* 本任务周期性取出 UART 环形缓冲中的完整 SBUS 帧；无新帧时保留
+         * 上一次有效遥控数据。 */
+        bool remote_updated = false;
+        while (SBUS_Frame_Parse_From_Buffer(&sbus_ring_buffer, &SBUS_Data) != 0U) {
+            remote_updated = true;
         }
-        Classic_Data->Target_Data.Target_yaw_vel = SBUS_Data.Channel[0] / 783.0f * 4.0f;
-        Classic_Data->Target_Data.Target_X_vel =  SBUS_Data.Channel[1] / 783.0f * 4.0f - Classic_Data->Target_Data.Target_yaw_vel*0.240f;
-        if(SBUS_Data.Channel[2] > 10 || SBUS_Data.Channel[2] < -10)
-        {
-            Gimbal_Pitch_Vel = SBUS_Data.Channel[2] / 783.0f * 4.0f;
-        }
-        else
-        {
-            Gimbal_Pitch_Vel = 0.0f;
-        }
-        if(SBUS_Data.Channel[3] > 10 || SBUS_Data.Channel[3] < -10)
-        {
-            Gimbal_Yaw_Vel = SBUS_Data.Channel[3] / 783.0f * -4.71f;
-        }
-        else
-        {
-            Gimbal_Yaw_Vel = 0.0f;
-        }
-        if(SBUS_Data.Channel[4] > 100)
-        {
-            DM_Motor_Speed_Control(&DM_3519_Shoot_L, -18.84f);
-            DM_Motor_Speed_Control(&DM_3519_Shoot_R, 18.84f);
-            if(Ammo_Push_Flag < 10)
-            {
-                Ammo_Push_Flag ++;
+        /* 此任务将 SBUS 帧解包成四摇杆、两旋钮、四开关的成品命令快照；
+         * CalculateTask 只消费快照并决定这些指令是否接入实际控制。 */
+        if (remote_updated) {
+            Remote_ParseControlSnapshot(&remote_snapshot, &SBUS_Data);
+            if ((Remote_ControlQueueHandle != NULL) &&
+                (xQueueOverwrite(Remote_ControlQueueHandle, &remote_snapshot) == pdPASS)) {
+                DataTimeout_MarkRemoteValid();
             }
-            else if(Ammo_Push_Flag >= 10)
-            {
-                DM_Motor_Speed_Control(&DM_3507, 3.14f);
+            if (Remote_GimbalQueueHandle != NULL) {
+                xQueueOverwrite(Remote_GimbalQueueHandle, &remote_snapshot);
             }
         }
-        else
-        {
-            DM_Motor_Speed_Control(&DM_3519_Shoot_L, 0.0f);
-            DM_Motor_Speed_Control(&DM_3519_Shoot_R, 0.0f);
-            DM_Motor_Speed_Control(&DM_3507, 0.0f); 
-             Ammo_Push_Flag = 0;
-        }
-        vTaskDelay(pdMS_TO_TICKS(1));
-        DM_Motor_Speed_Control(&DM_3519_Gimbal_Pitch, Gimbal_Pitch_Vel);
-        vTaskDelay(pdMS_TO_TICKS(1));
-        DM_Motor_Speed_Control(&DM_4310, Gimbal_Yaw_Vel);
-        // taskEXIT_CRITICAL();
-        // uart_print("[%d]Rem\r\n", __HAL_TIM_GET_COUNTER(&htim5));
-        // uart_print("ch0: %d, ch1: %d, ch2: %d, ch3: %d, ch4: %d, ch5: %d, ch6: %d,ch7: %d\r\n", SBUS_Data.Channel[0], SBUS_Data.Channel[1], SBUS_Data.Channel[2], SBUS_Data.Channel[3], SBUS_Data.Channel[4], SBUS_Data.Channel[5], SBUS_Data.Channel[6], SBUS_Data.Channel[7]);
-        vTaskDelay(pdMS_TO_TICKS(2));
+        vTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(1));
     }
 }

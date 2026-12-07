@@ -11,14 +11,8 @@
 #include "app_motor.h"
 #include "app_Data_Task.hpp"
 
-//数据事件组位
-#define SBUS_DATA_READY_BIT (1 << 0)
-#define MOTOR_Data_READY_BIT (1 << 1)
-#define IMU_DATA_READY_BIT      (1 << 2)  // IMU数据就绪
-
 //控制事件组位（Data_UPDATE_OK_BIT 已移除：Data Task 合并到 Calculate Task）
 #define Calculate_OK_BIT (1 << 0)
-#define Control_OK_BIT (1 << 1)
 
 #define ENMEGENCY_POWER_BIT           (1 << 3)  // 紧急停止位
 
@@ -27,14 +21,22 @@ extern TaskHandle_t CaculateHandle;
 extern TaskHandle_t DefalutHandle;
 extern TaskHandle_t EnmegencyHandle;
 extern TaskHandle_t INS_TaskHandle;
+extern QueueHandle_t HI14_RxQueueHandle;
+extern QueueHandle_t IMU_ControlQueueHandle;
+extern QueueHandle_t Remote_ControlQueueHandle;
+extern QueueHandle_t Remote_GimbalQueueHandle;
+extern QueueHandle_t Gimbal_RxQueueHandle;
+extern QueueHandle_t Gimbal_ControlQueueHandle;
+extern QueueHandle_t Motor_ControlQueueHandle;
 
+/* 成品 IMU / 遥控数据超过 10 ms 未更新时置位；Calculate 统一读取。 */
+extern volatile uint8_t imu_data_timeout_flag;
+extern volatile uint8_t remote_data_timeout_flag;
+void DataTimeout_MarkImuValid(void);
+void DataTimeout_MarkRemoteValid(void);
 
-extern QueueHandle_t SBUSQueue;
-
-extern SemaphoreHandle_t IMUSemaphore;
 
 extern EventGroupHandle_t ControlEventGroup;
-extern EventGroupHandle_t DataGroup;
 extern EventGroupHandle_t EnmegencyEventGroup;
 
 #ifdef __cplusplus
