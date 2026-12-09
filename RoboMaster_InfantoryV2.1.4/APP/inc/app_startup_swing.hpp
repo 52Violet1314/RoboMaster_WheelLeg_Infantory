@@ -6,8 +6,14 @@
 #define STARTUP_SWING_SPEED_TEST_ENABLE 0
 #endif
 
+#ifndef STARTUP_SWING_CONTROL_ENABLE
+#define STARTUP_SWING_CONTROL_ENABLE 0
+#endif
+
 /* 起身专用摆腿输出，返回 VMC 坐标下的 Tp（N·m）。 */
+#if STARTUP_SWING_CONTROL_ENABLE
 float StartupSwing_CalculateTp(bool enabled, float remaining_rad, float angular_rate_rad_s);
+#endif
 
 #if STARTUP_SWING_SPEED_TEST_ENABLE
 float StartupSwing_TestTargetRate(float normalized_stick);

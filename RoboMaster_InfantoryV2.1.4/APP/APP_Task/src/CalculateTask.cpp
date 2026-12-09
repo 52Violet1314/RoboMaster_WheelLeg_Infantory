@@ -737,12 +737,14 @@ void CaculateTask(void *pvParameters) {
                           step_cmd.swing_target_rad,
                           landing_soft_active ? -GROUND_LANDING_SOFT_OFFSET_M : 0.0f);
 
+#if STARTUP_SWING_CONTROL_ENABLE
         pClassicData->Contronller_Data.Tp_L += StartupSwing_CalculateTp(
                 leg_pid_enabled && startup_cmd.swing_left_enable, startup_cmd.swing_error_l_rad,
                 pClassicData->States_Data.d_theta_L);
         pClassicData->Contronller_Data.Tp_R += StartupSwing_CalculateTp(
                 leg_pid_enabled && startup_cmd.swing_right_enable, startup_cmd.swing_error_r_rad,
                 pClassicData->States_Data.d_theta_R);
+#endif
 
         /* 以当前腿形的雅可比、F0 和重力补偿计算 Tp 可用范围，保证任一
          * 髋关节不因 Tp 而超过额定 20 Nm。 */

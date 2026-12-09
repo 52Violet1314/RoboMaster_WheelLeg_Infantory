@@ -83,8 +83,10 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
 )
 
 # Add project symbols (macros)
+option(STARTUP_SWING_CONTROL_ENABLE "Enable active leg swing before LQR startup" OFF)
 option(STARTUP_SWING_SPEED_TEST_ENABLE "Enable the suspended-chassis leg swing speed test" OFF)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
+    $<$<BOOL:${STARTUP_SWING_CONTROL_ENABLE}>:STARTUP_SWING_CONTROL_ENABLE=1>
     $<$<BOOL:${STARTUP_SWING_SPEED_TEST_ENABLE}>:STARTUP_SWING_SPEED_TEST_ENABLE=1>
     # Add user defined symbols
     USE_HAL_DRIVER
