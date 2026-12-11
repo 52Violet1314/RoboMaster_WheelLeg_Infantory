@@ -5,7 +5,7 @@
 
 /* 实验算法选择；打开时由LegControl接入，禁止同时打开旧roll角度环。 */
 #ifndef ROLL_GEOMETRY_ENABLE
-#define ROLL_GEOMETRY_ENABLE 1
+#define ROLL_GEOMETRY_ENABLE 0
 #endif
 
 /* 本模块仅用于起立运行工况，单位m。 */
