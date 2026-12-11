@@ -33,13 +33,15 @@ RollGeometryOutput_t RollGeometry_Update(float roll_rad, float dt_s,
     }
 
     const float solve_roll_rad = ClampSymmetric(roll_rad, config->max_abs_roll_rad);
-    const float delta_m = 0.5f * ((legs->right_length_m - legs->left_length_m) * cosf(solve_roll_rad) +
-                                    config->hip_spacing_m * sinf(solve_roll_rad));
-    if (!std::isfinite(delta_m)) return output;
-
+    const float ground_slope_rad = solve_roll_rad +
+            atan2f(legs->right_length_m - legs->left_length_m, config->hip_spacing_m);
     const float delta_limit_m = 0.5f * (ROLL_GEOMETRY_MAX_LEG_LENGTH_M -
                                        ROLL_GEOMETRY_MIN_LEG_LENGTH_M);
-    const float target_delta_m = ClampSymmetric(delta_m, delta_limit_m);
+    // Bound the required slope by the full leg travel before tan(), avoiding a singular target.
+    const float slope_limit_rad = atan2f(2.0f * delta_limit_m, config->hip_spacing_m);
+    const float target_slope_rad = ClampSymmetric(ground_slope_rad, slope_limit_rad);
+    const float target_delta_m = ClampSymmetric(
+            0.5f * config->hip_spacing_m * tanf(target_slope_rad), delta_limit_m);
     const float half_difference_m = fabsf(target_delta_m);
     // Preserve the roll length difference first; shift the mean only when travel requires it.
     const float target_mean_m = fminf(fmaxf(legs->mean_target_m,
@@ -48,7 +50,7 @@ RollGeometryOutput_t RollGeometry_Update(float roll_rad, float dt_s,
     output.left_target_m = target_mean_m - target_delta_m;
     output.right_target_m = target_mean_m + target_delta_m;
     output.active = true;
-    output.limited = solve_roll_rad != roll_rad || target_delta_m != delta_m ||
+    output.limited = solve_roll_rad != roll_rad || target_slope_rad != ground_slope_rad ||
                      target_mean_m != legs->mean_target_m;
 #else
     (void)roll_rad;

@@ -40,13 +40,15 @@ typedef struct {
 
 /* Rear view: positive roll is right-down; lengths in m, roll in rad, dt in s.
  * Assume legs point down along the body in the rear-view plane and the wheel
- * support height difference stays unchanged; lateral contact motion is allowed.
+ * contacts lie on one plane whose slope stays unchanged; lateral contact motion is allowed.
  * Clamp finite roll to +/-max_abs_roll_rad before solving; do not deactivate on excess angle.
- * delta = ((right_length-left_length)*cos(roll) + D*sin(roll))/2.
+ * ground_slope = roll + atan2(right_length-left_length, D).
+ * delta = D*tan(ground_slope)/2; bound slope by available travel before tan().
  * Limit delta to +/-(0.340-0.150)/2, giving the full available length difference.
  * Clamp the requested mean to [0.150+abs(delta), 0.340-abs(delta)].
  * left_target = adjusted_mean-delta; right_target = adjusted_mean+delta.
- * Keep the requested mean when possible; prioritize roll difference at either travel limit.
+ * Split the difference equally around the requested mean when possible. At a travel
+ * limit, transfer the remaining correction to the other leg by shifting the mean.
  * Stateless: recompute complete targets each cycle, without accumulation.
  * enabled && stand_up && feedback_fresh is required; invalid input returns inactive.
  * feedback_fresh must cover both attitude and leg feedback.
