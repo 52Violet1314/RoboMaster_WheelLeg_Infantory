@@ -153,7 +153,7 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
         leg_knob_target_m, pClassicData->Leg_Data.L0_L, pClassicData->Leg_Data.L0_R
     };
     const RollGeometryOutput_t geometry_output = RollGeometry_Update(
-        pClassicData->IMU_Data.roll, dt, roll_stability_enabled, stand_up, true,
+        pClassicData->IMU_Data.roll, dt, roll_stability_enabled, stand_up, true, airborne,
         &geometry_legs, &ROLL_GEOMETRY_DEFAULT_CONFIG);
 #endif
 

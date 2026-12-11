@@ -49,13 +49,16 @@ typedef struct {
  * left_target = adjusted_mean-delta; right_target = adjusted_mean+delta.
  * Split the difference equally around the requested mean when possible. At a travel
  * limit, transfer the remaining correction to the other leg by shifting the mean.
+ * Airborne: delta = -D*tan(roll)/2, with the same travel bound.
+ * Set adjusted_mean = 0.340-abs(delta), keeping the longer target at 0.340 m.
+ * This levels the wheel line for landing; it does not assume ground contact or correct body roll in flight.
  * Stateless: recompute complete targets each cycle, without accumulation.
  * enabled && stand_up && feedback_fresh is required; invalid input returns inactive.
  * feedback_fresh must cover both attitude and leg feedback.
  * The caller uses its normal mean target when this output is inactive.
  */
 RollGeometryOutput_t RollGeometry_Update(float roll_rad, float dt_s,
-                                        bool enabled, bool stand_up, bool feedback_fresh,
+                                        bool enabled, bool stand_up, bool feedback_fresh, bool airborne,
                                         const RollGeometryLegState_t *legs,
                                         const RollGeometryConfig_t *config);
 
