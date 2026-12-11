@@ -9,6 +9,13 @@ static int16_t Remote_ApplyStickDeadzone(int16_t channel) {
     return (channel > 5 || channel < -5) ? channel : 0;
 }
 
+static uint8_t Remote_ThreePositionSwitch(int16_t channel) {
+    // SBUS解析后已减1024；以中点两侧400计数区分三个档位。
+    if (channel < -400) return 0U;
+    if (channel > 400) return 2U;
+    return 1U;
+}
+
 static void Remote_ParseControlSnapshot(Remote_ControlSnapshot_t *snapshot,
                                         const SBUS_Data_t *sbus) {
     constexpr float kRemoteChannelFullScale = 783.0f;
@@ -37,7 +44,9 @@ static void Remote_ParseControlSnapshot(Remote_ControlSnapshot_t *snapshot,
     snapshot->lqr_enable = (sbus->Channel[7] > 100) ? 1U : 0U;
     snapshot->gyro_mode_enable = (sbus->Channel[8] > 100) ? 1U : 0U;
     snapshot->total_enable = (sbus->Channel[9] >= 100) ? 1U : 0U;
-    snapshot->autoaim_requested = (sbus->Channel[8] > 100) ? 1U : 0U;
+    snapshot->autoaim_switch_channel = sbus->Channel[8];
+    snapshot->autoaim_switch_position = Remote_ThreePositionSwitch(sbus->Channel[8]);
+    snapshot->autoaim_requested = snapshot->autoaim_switch_position == 2U ? 1U : 0U;
 }
 
 void app_Remote_Task(void *pvParameters) {

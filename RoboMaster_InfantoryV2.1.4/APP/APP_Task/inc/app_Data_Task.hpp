@@ -69,6 +69,8 @@ typedef struct {
     uint8_t gyro_mode_enable;         // CH8，预留
     uint8_t total_enable;             // CH9
     uint8_t autoaim_requested;        // CH8：云台视觉请求，由总使能约束
+    int16_t autoaim_switch_channel;   // 第9路减1024后的值，用于三档识别诊断
+    uint8_t autoaim_switch_position;  // 0关闭、1摩擦轮/人工、2摩擦轮/视觉
 } Remote_ControlSnapshot_t;
 
 #define MOTOR_CONTROL_SNAPSHOT_COUNT 8U
