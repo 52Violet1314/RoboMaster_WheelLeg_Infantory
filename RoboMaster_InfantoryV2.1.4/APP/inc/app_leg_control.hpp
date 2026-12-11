@@ -20,6 +20,12 @@
 #define LEG_LENGTH_PID_KP                 500.0f  // N/m
 #define LEG_LENGTH_PID_KI                 100.0f  // N/(m·s)
 #define LEG_LENGTH_PID_KD                   70.0f  // N·s/m，乘负的实际腿长速度 (m/s)
+/* 新几何roll配套试调值：仅ROLL_GEOMETRY_ENABLE开启且起立后的普通运行使用。
+ * P比500提高50%，10mm误差产生7.5N修正；不直接按新旧roll目标差的3倍放大。
+ * I/D先保持原值，共用下方积分限幅；不新增PID总输出限幅，未经实车整定。 */
+#define GEOMETRY_LEG_LENGTH_PID_KP         750.0f  // N/m
+#define GEOMETRY_LEG_LENGTH_PID_KI         100.0f  // N/(m·s)
+#define GEOMETRY_LEG_LENGTH_PID_KD          70.0f  // N·s/m
 #define STEP_LEG_LENGTH_PID_KP             900.0f
 #define STEP_LEG_LENGTH_PID_KI             450.0f
 #define STEP_LEG_LENGTH_PID_KD              75.0f

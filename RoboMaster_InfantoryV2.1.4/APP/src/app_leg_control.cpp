@@ -21,10 +21,14 @@ static float length_pid_force_r_n = 0.0f;
 static float length_target_l_m = 0.0f;
 static float length_target_r_m = 0.0f;
 
-static void LegControl_SetLengthPidGains(Float_PID_Typedef *pid, bool step_mode) {
-    const float kp = step_mode ? STEP_LEG_LENGTH_PID_KP : LEG_LENGTH_PID_KP;
-    const float ki = step_mode ? STEP_LEG_LENGTH_PID_KI : LEG_LENGTH_PID_KI;
-    const float kd = step_mode ? STEP_LEG_LENGTH_PID_KD : LEG_LENGTH_PID_KD;
+static void LegControl_SetLengthPidGains(Float_PID_Typedef *pid, bool step_mode, bool stand_up) {
+    const bool geometry_mode = ROLL_GEOMETRY_ENABLE && stand_up;
+    const float kp = step_mode ? STEP_LEG_LENGTH_PID_KP :
+            (geometry_mode ? GEOMETRY_LEG_LENGTH_PID_KP : LEG_LENGTH_PID_KP);
+    const float ki = step_mode ? STEP_LEG_LENGTH_PID_KI :
+            (geometry_mode ? GEOMETRY_LEG_LENGTH_PID_KI : LEG_LENGTH_PID_KI);
+    const float kd = step_mode ? STEP_LEG_LENGTH_PID_KD :
+            (geometry_mode ? GEOMETRY_LEG_LENGTH_PID_KD : LEG_LENGTH_PID_KD);
     if (pid->Ki != ki) {
         pid->Err_Int = ki > 0.0f ? pid->Ki * pid->Err_Int / ki : 0.0f;
     }
@@ -200,9 +204,9 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
     /* 总使能前禁止积分；限幅直接使用积分输出单位 N。 */
     constexpr float leg_pid_iout_limit_n = LEG_LENGTH_PID_I_OUTPUT_LIMIT_N;
 #if !LEG_CONTROL_TEST_MODE
-    LegControl_SetLengthPidGains(&leg_length_pid_l, step_length_pid);
+    LegControl_SetLengthPidGains(&leg_length_pid_l, step_length_pid, stand_up);
 #endif
-    LegControl_SetLengthPidGains(&leg_length_pid_r, step_length_pid);
+    LegControl_SetLengthPidGains(&leg_length_pid_r, step_length_pid, stand_up);
     const float leg_r_iout_limit_n = leg_pid_enabled ? leg_pid_iout_limit_n : 0.0f;
     const float leg_r_out_limit = leg_pid_enabled ? INFINITY : 0.0f;
 #if !LEG_CONTROL_TEST_MODE
