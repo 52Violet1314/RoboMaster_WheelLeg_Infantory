@@ -6,6 +6,7 @@
 #define STARTUP_SWING_SPEED_TEST_ENABLE 0
 #endif
 
+/* 实验性完整起身动作：状态机等待和摆腿输出必须同时启停。 */
 #ifndef STARTUP_SWING_CONTROL_ENABLE
 #define STARTUP_SWING_CONTROL_ENABLE 0
 #endif

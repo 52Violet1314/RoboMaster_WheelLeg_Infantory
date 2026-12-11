@@ -578,7 +578,7 @@ void CaculateTask(void *pvParameters) {
         StepClimbCommand_t step_cmd = {};
         step_cmd.allow_lqr = !left_length_test_active;
         step_cmd.force_not_up = left_length_test_active;
-#elif STEP_CLIMB_SWING_TEST_ENABLE || STEP_CLIMB_CONTROL_ENABLE
+#elif LEG_SWING_CONTROL_TEST_ENABLE && (STEP_CLIMB_SWING_TEST_ENABLE || STEP_CLIMB_CONTROL_ENABLE)
         const bool step_detection_enabled = (remote_snapshot.step_climb_enable != 0U);
         const StepClimbCommand_t step_cmd = StepClimb_Update(
                 cal_dt, step_detection_enabled, total_enable,
@@ -618,9 +618,14 @@ void CaculateTask(void *pvParameters) {
         const bool lqr_enabled = lqr_switch_now && startup_cmd.allow_lqr && step_cmd.allow_lqr;
         /* CH7 关闭时旋钮直接控制腿长。CH7 打开后，等待姿态门限或起身被
          * 拦截时不给腿输出，防止旋钮在起身尚未获准时驱动腿。 */
+#if STARTUP_SWING_CONTROL_ENABLE
         const bool leg_pid_enabled = total_enable &&
                 (!lqr_switch_now || startup_holds_length || startup_cmd.allow_lqr ||
                  LEG_CONTROL_TEST_MODE || left_length_test_active);
+#else
+        // 非实验起身流程保留正常旋钮腿长控制，不因LQR尚未放行而关闭腿长PID。
+        const bool leg_pid_enabled = total_enable;
+#endif
 #if GROUND_DETECTION_ENABLE || GROUND_DETECTION_OBSERVE_ENABLE
         /* 离地检测只在正常起身工作角内运行。角度仅作为运行门限；真正的
          * 离地判据仍是左右腿各自的法向力 Fn 及原有连续确认时间。 */

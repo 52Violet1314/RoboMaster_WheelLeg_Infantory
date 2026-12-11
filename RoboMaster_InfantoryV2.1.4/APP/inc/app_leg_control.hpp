@@ -8,6 +8,11 @@
 #define LEG_CONTROL_TEST_MODE                       0
 #define LEG_CONTROL_TEST_ENABLE_SPRING_COMPENSATION 1
 
+/* 实验性普通摆腿角度PID；依赖它的台阶摆腿流程也受此开关约束。 */
+#ifndef LEG_SWING_CONTROL_TEST_ENABLE
+#define LEG_SWING_CONTROL_TEST_ENABLE 0
+#endif
+
 /* 腿长控制标定参数，单位统一为 m、N、s。
  * 仅供 LegControl_Update() 使用：PID 算法本体不保存任何腿的专用限幅。
  * I_OUTPUT_LIMIT 是积分“输出项”的限幅（N），不是 Err_Int 内部的 m·s。

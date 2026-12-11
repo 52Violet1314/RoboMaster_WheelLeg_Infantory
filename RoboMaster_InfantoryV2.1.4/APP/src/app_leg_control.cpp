@@ -7,8 +7,8 @@
 #include <cmath>
 #include <cstdint>
 
-#if ROLL_GEOMETRY_ENABLE && (ROLL_ANGLE_LENGTH_PID_ENABLE || ROLL_RATE_FORCE_PID_ENABLE)
-#error "Select roll geometry or the old roll loops; do not enable both."
+#if ROLL_GEOMETRY_ENABLE && ROLL_ANGLE_LENGTH_PID_ENABLE
+#error "Select roll geometry or the roll angle loop; do not enable both."
 #endif
 
 /* 腿长力闭环：L0 由四连杆正运动学计算得到，PID 输出为腿向力修正量。 */
@@ -141,6 +141,14 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
 
     const bool roll_stability_enabled =
             leg_pid_enabled && !LEG_CONTROL_TEST_MODE && !force_min_leg_target;
+    const RollStabilityLegState_t roll_legs = {
+        leg_knob_target_m, pClassicData->Leg_Data.L0_L, pClassicData->Leg_Data.L0_R,
+        leg_knob_stand_min_m, leg_knob_stand_max_m
+    };
+    RollStabilityOutput_t roll_output = RollStability_Update(
+            pClassicData->IMU_Data.roll,
+            pClassicData->IMU_Data.delta_roll,
+            dt, roll_stability_enabled, stand_up, &roll_legs);
 #if ROLL_GEOMETRY_ENABLE
     const RollGeometryLegState_t geometry_legs = {
         leg_knob_target_m, pClassicData->Leg_Data.L0_L, pClassicData->Leg_Data.L0_R
@@ -150,16 +158,7 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
         pClassicData->IMU_Data.roll, dt, roll_stability_enabled, stand_up, true,
         &geometry_legs, &ROLL_GEOMETRY_DEFAULT_CONFIG);
     // 旧接口正值为左伸右缩；新几何正值为左缩右伸，此处统一为腿控已有加减约定。
-    const RollStabilityOutput_t roll_output = {-geometry_output.single_side_delta_m, 0.0f};
-#else
-    const RollStabilityLegState_t roll_legs = {
-        leg_knob_target_m, pClassicData->Leg_Data.L0_L, pClassicData->Leg_Data.L0_R,
-        leg_knob_stand_min_m, leg_knob_stand_max_m
-    };
-    const RollStabilityOutput_t roll_output = RollStability_Update(
-            pClassicData->IMU_Data.roll,
-            pClassicData->IMU_Data.delta_roll,
-            dt, roll_stability_enabled, stand_up, &roll_legs);
+    roll_output.leg_length_delta_m = -geometry_output.single_side_delta_m;
 #endif
 
     /* 腿长 PID。积分按输出限幅，避免长期悬空时累积。 */
@@ -243,6 +242,7 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
     pClassicData->Contronller_Data.F0_R = leg_r_out + spring_preload_f0_r
             + stand_offset_r
             - roll_output.support_force_delta_n;
+#if LEG_SWING_CONTROL_TEST_ENABLE
     const float swing_output_limit = swing_joint_capacity_limit
             ? INFINITY : LEG_SWING_PID_OUTPUT_LIMIT_NM;
     const auto swing_torque = [&](Float_PID_Typedef &pid, bool enabled,
@@ -263,6 +263,15 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
     pClassicData->Contronller_Data.Tp_R += swing_torque(
             leg_swing_pid_r, swing_right_enable, pClassicData->States_Data.theta_R,
             pClassicData->States_Data.d_theta_R);
+#else
+    (void)swing_left_enable;
+    (void)swing_right_enable;
+    (void)swing_joint_capacity_limit;
+    (void)swing_target_rad;
+    leg_swing_pid_l.Err_Int = leg_swing_pid_r.Err_Int = 0.0f;
+    leg_swing_pid_l.Last_Error = leg_swing_pid_r.Last_Error = 0.0f;
+    leg_swing_pid_l.Last_Dout = leg_swing_pid_r.Last_Dout = 0.0f;
+#endif
 
     if (!leg_pid_enabled) {
         /* 总使能关闭时不保留任何腿向力输出。

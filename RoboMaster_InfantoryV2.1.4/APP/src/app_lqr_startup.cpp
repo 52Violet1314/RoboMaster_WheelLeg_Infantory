@@ -1,6 +1,8 @@
 #include "app_lqr_startup.hpp"
+#include "app_startup_swing.hpp"
 #include <cmath>
 
+#if STARTUP_SWING_CONTROL_ENABLE
 namespace {
 enum class Phase { Idle, WaitUpright, PositionLegs, Balance, Ready, TimedOut, Blocked };
 
@@ -149,3 +151,44 @@ LqrStartupCommand_t LqrStartup_Update(float dt_s, bool lqr_switch, bool enabled,
             swing_l ? s_swing_l.ErrorForPid() : 0.0f,
             swing_r ? s_swing_r.ErrorForPid() : 0.0f};
 }
+#else
+namespace {
+constexpr float kEnableMaxLegLengthM = 0.200f;
+bool s_switch_previous = false;
+bool s_length_qualified = false;
+}
+
+void LqrStartup_Init(void) {
+    LqrStartup_Cancel(false);
+}
+
+void LqrStartup_Cancel(bool lqr_switch) {
+    s_switch_previous = lqr_switch;
+    s_length_qualified = false;
+}
+
+LqrStartupCommand_t LqrStartup_Update(float dt_s, bool lqr_switch, bool enabled,
+                                     float pitch_rad, float roll_rad,
+                                     float l0_l, float l0_r, float theta_l, float theta_r) {
+    (void)dt_s;
+    (void)pitch_rad;
+    (void)roll_rad;
+    (void)theta_l;
+    (void)theta_r;
+    const bool rising = lqr_switch && !s_switch_previous;
+    s_switch_previous = lqr_switch;
+    if (!lqr_switch || !enabled) {
+        s_length_qualified = false;
+        return {};
+    }
+    // 正常流程沿用9251fbc：只在开关上升沿确认短腿，不主动收腿或摆腿。
+    if (rising && std::isfinite(l0_l) && std::isfinite(l0_r) &&
+        l0_l > 0.0f && l0_r > 0.0f &&
+        l0_l < kEnableMaxLegLengthM && l0_r < kEnableMaxLegLengthM) {
+        s_length_qualified = true;
+    }
+    LqrStartupCommand_t command = {};
+    command.allow_lqr = s_length_qualified;
+    return command;
+}
+#endif

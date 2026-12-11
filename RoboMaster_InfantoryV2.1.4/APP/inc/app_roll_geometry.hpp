@@ -3,7 +3,7 @@
 
 #include <stdbool.h>
 
-/* 实验算法选择；打开时由LegControl接入，禁止同时打开旧roll两环。 */
+/* 实验算法选择；打开时由LegControl接入，禁止同时打开旧roll角度环。 */
 #ifndef ROLL_GEOMETRY_ENABLE
 #define ROLL_GEOMETRY_ENABLE 1
 #endif
@@ -14,19 +14,13 @@ constexpr float ROLL_GEOMETRY_MAX_LEG_LENGTH_M = 0.340f;
 
 typedef struct {
     float hip_spacing_m;             // 左右髋间距D，必须使用实测值。
-    float correction_rate_per_s;     // 几何纠正量转换为累加速度的系数，单位1/s。
-    float max_single_side_delta_m;   // 单侧累计偏移限幅；两腿总差上限为其两倍。
-    float max_delta_rate_m_s;        // 单侧目标偏移变化速度上限。
     float max_abs_roll_rad;          // 可接受的roll范围，必须小于pi/2。
     float max_dt_s;                  // 可接受的更新间隔；超时须复位，不补积旧误差。
 } RollGeometryConfig_t;
 
-/* 首轮试验参数：D为实测值；累加速度系数与限速尚未经实车整定。 */
+/* Measured hip spacing; accumulate the full correction each cycle. */
 constexpr RollGeometryConfig_t ROLL_GEOMETRY_DEFAULT_CONFIG = {
     0.4661f,  // 髋间距466.1mm。
-    1.0f,     // 累加速度系数1/s。
-    0.095f,   // 单侧最多95mm，内部仍按平均目标的实际余量进一步限制。
-    0.010f,   // 单侧目标偏移变化不超过10mm/s。
     0.600f,   // 超过约34.4deg视为本试验算法的无效工况。
     0.020f    // 单次更新间隔最多20ms。
 };
@@ -42,14 +36,14 @@ typedef struct {
     float left_offset_m;             // -single_side_delta_m。
     float right_offset_m;            // +single_side_delta_m。
     bool active;
-    bool limited;                    // 本次遇到限速、累计限幅或腿长行程保护。
+    bool limited;                    // Leg target or measured travel limit reached.
 } RollGeometryOutput_t;
 
 /* 清除累加值；不访问硬件，不改变原roll稳定算法。 */
 void RollGeometry_Init(void);
 
 /* 从后方看，右滚为正，roll单位rad，dt单位s。
- * 每周期delta += (D/2)*tan(roll)*correction_rate_per_s*dt，先限速再限幅。
+ * Each cycle: delta += (D/2)*tan(roll); no dt scaling or rate limit.
  * roll归零时保留累加值；反向roll使累加值回退。
  * 与旧roll角度环同许可：enabled由腿控调用方传入
  * leg_pid_enabled && !LEG_CONTROL_TEST_MODE && !force_min_leg_target，另需stand_up。
