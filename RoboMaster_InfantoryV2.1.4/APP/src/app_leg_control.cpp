@@ -3,8 +3,13 @@
 #include "app_leg_force_compensation.hpp"
 #include "app_pid.h"
 #include "app_roll_stability.hpp"
+#include "app_roll_geometry.hpp"
 #include <cmath>
 #include <cstdint>
+
+#if ROLL_GEOMETRY_ENABLE && (ROLL_ANGLE_LENGTH_PID_ENABLE || ROLL_RATE_FORCE_PID_ENABLE)
+#error "Select roll geometry or the old roll loops; do not enable both."
+#endif
 
 /* 腿长力闭环：L0 由四连杆正运动学计算得到，PID 输出为腿向力修正量。 */
 static Float_PID_Typedef leg_length_pid_l;
@@ -54,6 +59,7 @@ void LegControl_Init(void) {
     Float_PID_Init(&leg_swing_pid_l, LEG_SWING_PID_KP, LEG_SWING_PID_KI, LEG_SWING_PID_KD);
     Float_PID_Init(&leg_swing_pid_r, LEG_SWING_PID_KP, LEG_SWING_PID_KI, LEG_SWING_PID_KD);
     RollStability_Init();
+    RollGeometry_Init();
 }
 
 void LegControl_Update(Classic_Data_t *pClassicData, float dt,
@@ -135,31 +141,34 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
 
     const bool roll_stability_enabled =
             leg_pid_enabled && !LEG_CONTROL_TEST_MODE && !force_min_leg_target;
-    // 每单位 Roll 修正请求两倍腿长差，最大腿长差就是完整站立行程。
-    const float roll_travel_m = 0.5f * (leg_knob_stand_max_m - leg_knob_stand_min_m);
+#if ROLL_GEOMETRY_ENABLE
+    const RollGeometryLegState_t geometry_legs = {
+        leg_knob_target_m, pClassicData->Leg_Data.L0_L, pClassicData->Leg_Data.L0_R
+    };
+    // CalculateTask在调用腿控前已拦截IMU/遥控超时及电机反馈故障；故障清输出时复位累加值。
+    const RollGeometryOutput_t geometry_output = RollGeometry_Update(
+        pClassicData->IMU_Data.roll, dt, roll_stability_enabled, stand_up, true,
+        &geometry_legs, &ROLL_GEOMETRY_DEFAULT_CONFIG);
+    // 旧接口正值为左伸右缩；新几何正值为左缩右伸，此处统一为腿控已有加减约定。
+    const RollStabilityOutput_t roll_output = {-geometry_output.single_side_delta_m, 0.0f};
+#else
+    const RollStabilityLegState_t roll_legs = {
+        leg_knob_target_m, pClassicData->Leg_Data.L0_L, pClassicData->Leg_Data.L0_R,
+        leg_knob_stand_min_m, leg_knob_stand_max_m
+    };
     const RollStabilityOutput_t roll_output = RollStability_Update(
             pClassicData->IMU_Data.roll,
             pClassicData->IMU_Data.delta_roll,
-            dt, roll_stability_enabled, stand_up, roll_travel_m);
+            dt, roll_stability_enabled, stand_up, &roll_legs);
+#endif
 
     /* 腿长 PID。积分按输出限幅，避免长期悬空时累积。 */
     float leg_target_l = pClassicData->Target_Data.Target_LegLong +
                          roll_output.leg_length_delta_m;
     float leg_target_r = pClassicData->Target_Data.Target_LegLong -
                          roll_output.leg_length_delta_m;
-    if (stand_up && !LEG_CONTROL_TEST_MODE && !force_min_leg_target) {
-        const auto clamp_leg_target = [&](float target_m) {
-            return fminf(fmaxf(target_m, leg_knob_stand_min_m), leg_knob_stand_max_m);
-        };
-        const float target_m = clamp_leg_target(leg_knob_target_m);
-        const float left_requested_m = target_m + roll_output.leg_length_delta_m;
-        const float right_requested_m = target_m - roll_output.leg_length_delta_m;
-        const float left_overflow_m = left_requested_m - clamp_leg_target(left_requested_m);
-        const float right_overflow_m = right_requested_m - clamp_leg_target(right_requested_m);
-        // 一侧到限位后，把该侧裁掉的修正以反向补到另一侧。
-        leg_target_l = clamp_leg_target(left_requested_m - right_overflow_m);
-        leg_target_r = clamp_leg_target(right_requested_m - left_overflow_m);
-    } else {
+    // Roll行程保护由算法完成；非站立工况继续沿用原有完整行程保护。
+    if (!stand_up || LEG_CONTROL_TEST_MODE || force_min_leg_target) {
         if (leg_target_l < leg_knob_full_min_m) leg_target_l = leg_knob_full_min_m;
         if (leg_target_l > leg_knob_full_max_m) leg_target_l = leg_knob_full_max_m;
         if (leg_target_r < leg_knob_full_min_m) leg_target_r = leg_knob_full_min_m;

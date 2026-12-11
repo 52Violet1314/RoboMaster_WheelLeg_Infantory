@@ -32,6 +32,7 @@
 #include "app_K_value.hpp"
 #include "app_vmc.hpp"
 #include "app_leg_control.hpp"
+#include "app_roll_geometry.hpp"
 #include "app_lqr_startup.hpp"
 #include "app_startup_swing.hpp"
 #include "app_step_climb_demo.hpp"
@@ -190,6 +191,8 @@ static bool ControlInputs_HaveTimeout(void) {
 }
 
 static void ChassisControl_ClearOutputs(Classic_Data_t *data) {
+    // 故障/超时会跳过腿控更新，必须同时清掉新roll算法的累计补偿。
+    RollGeometry_Init();
     data->Contronller_Data.Fw_L = 0.0f;
     data->Contronller_Data.Fw_R = 0.0f;
     data->Contronller_Data.Tp_L = 0.0f;

@@ -34,9 +34,9 @@ RollStabilityOutput_t RollStability_Update(float roll_rad,
                                            float dt_s,
                                            bool enabled,
                                            bool stand_up,
-                                           float angle_travel_m) {
+                                           const RollStabilityLegState_t *legs) {
     RollStabilityOutput_t output = {};
-    if (!enabled || !std::isfinite(roll_rad) ||
+    if (!enabled || !stand_up || !std::isfinite(roll_rad) ||
         !std::isfinite(roll_rate_rad_s) || !std::isfinite(dt_s) ||
         dt_s <= 0.0f) {
         RollStability_Init();
@@ -44,16 +44,30 @@ RollStabilityOutput_t RollStability_Update(float roll_rad,
     }
 
 #if ROLL_ANGLE_LENGTH_PID_ENABLE
-    if (stand_up && std::isfinite(angle_travel_m) && angle_travel_m > 0.0f) {
+    if (stand_up && legs != nullptr && std::isfinite(legs->mean_target_m) &&
+        std::isfinite(legs->left_length_m) && legs->left_length_m > 0.0f &&
+        std::isfinite(legs->right_length_m) && legs->right_length_m > 0.0f &&
+        std::isfinite(legs->min_length_m) && legs->min_length_m > 0.0f &&
+        std::isfinite(legs->max_length_m) && legs->max_length_m > legs->min_length_m &&
+        legs->mean_target_m >= legs->min_length_m && legs->mean_target_m <= legs->max_length_m) {
+        // 对称补偿受两侧较小余量约束，保持平均目标，不再把越界修正转移到另一腿。
+        const float angle_travel_m = std::fmin(legs->mean_target_m - legs->min_length_m,
+                                               legs->max_length_m - legs->mean_target_m);
         const float angle_error_rad = -roll_rad;
         const float angle_pd_m =
                 ROLL_ANGLE_LENGTH_PID_KP_M_PER_RAD * angle_error_rad -
                 ROLL_ANGLE_LENGTH_PID_KD_M_S_PER_RAD * roll_rate_rad_s;
         const float previous_iout_m = ClampSymmetric(s_angle_iout_m, angle_travel_m);
-        const float increment_m = ROLL_ANGLE_LENGTH_PID_KI_M_PER_RAD_S *
-                                  angle_error_rad * dt_s;
+        float increment_m = ROLL_ANGLE_LENGTH_PID_KI_M_PER_RAD_S * angle_error_rad * dt_s;
+        // 旧算法正输出为左伸右缩，与新几何模块的正差分定义相反。
+        if ((increment_m > 0.0f && (legs->left_length_m >= legs->max_length_m ||
+                                     legs->right_length_m <= legs->min_length_m)) ||
+            (increment_m < 0.0f && (legs->left_length_m <= legs->min_length_m ||
+                                     legs->right_length_m >= legs->max_length_m))) {
+            increment_m = 0.0f;
+        }
         float next_iout_m = previous_iout_m + increment_m;
-        // Stop integrating only when further correction would move neither leg target.
+        // 目标限幅时不继续沿饱和方向积分，反向纠正仍可回退。
         if (increment_m > 0.0f) {
             next_iout_m = std::fmin(next_iout_m,
                                     std::fmax(previous_iout_m, angle_travel_m - angle_pd_m));

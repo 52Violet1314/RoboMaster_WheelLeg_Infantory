@@ -4,7 +4,7 @@
 #include <stdbool.h>
 
 /* roll 角度环：输出左右腿长目标差。单位为 rad、m、s。 */
-#define ROLL_ANGLE_LENGTH_PID_ENABLE              1
+#define ROLL_ANGLE_LENGTH_PID_ENABLE              0
 #define ROLL_ANGLE_LENGTH_PID_KP_M_PER_RAD        0.700f
 #define ROLL_ANGLE_LENGTH_PID_KI_M_PER_RAD_S      0.200f
 #define ROLL_ANGLE_LENGTH_PID_KD_M_S_PER_RAD      0.080f
@@ -24,11 +24,23 @@ typedef struct {
 } RollStabilityOutput_t;
 
 void RollStability_Init(void);
+/* 角度环和角速度环共用enabled && stand_up许可；不满足时复位两个环。
+ * enabled由腿控提供：leg_pid_enabled && !LEG_CONTROL_TEST_MODE && !force_min_leg_target。
+ * 不额外要求LQR开启，保持旧角度环的使用条件。 */
+/* 旧roll算法在内部执行行程保护；调用方提供平均目标、实际腿长及工况边界。 */
+typedef struct {
+    float mean_target_m;
+    float left_length_m;
+    float right_length_m;
+    float min_length_m;
+    float max_length_m;
+} RollStabilityLegState_t;
+
 RollStabilityOutput_t RollStability_Update(float roll_rad,
                                            float roll_rate_rad_s,
                                            float dt_s,
                                            bool enabled,
                                            bool stand_up,
-                                           float angle_travel_m);
+                                           const RollStabilityLegState_t *legs);
 
 #endif
