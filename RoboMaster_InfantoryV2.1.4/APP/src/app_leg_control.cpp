@@ -59,7 +59,6 @@ void LegControl_Init(void) {
     Float_PID_Init(&leg_swing_pid_l, LEG_SWING_PID_KP, LEG_SWING_PID_KI, LEG_SWING_PID_KD);
     Float_PID_Init(&leg_swing_pid_r, LEG_SWING_PID_KP, LEG_SWING_PID_KI, LEG_SWING_PID_KD);
     RollStability_Init();
-    RollGeometry_Init();
 }
 
 void LegControl_Update(Classic_Data_t *pClassicData, float dt,
@@ -145,7 +144,7 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
         leg_knob_target_m, pClassicData->Leg_Data.L0_L, pClassicData->Leg_Data.L0_R,
         leg_knob_stand_min_m, leg_knob_stand_max_m
     };
-    RollStabilityOutput_t roll_output = RollStability_Update(
+    const RollStabilityOutput_t roll_output = RollStability_Update(
             pClassicData->IMU_Data.roll,
             pClassicData->IMU_Data.delta_roll,
             dt, roll_stability_enabled, stand_up, &roll_legs);
@@ -153,12 +152,9 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
     const RollGeometryLegState_t geometry_legs = {
         leg_knob_target_m, pClassicData->Leg_Data.L0_L, pClassicData->Leg_Data.L0_R
     };
-    // CalculateTask在调用腿控前已拦截IMU/遥控超时及电机反馈故障；故障清输出时复位累加值。
     const RollGeometryOutput_t geometry_output = RollGeometry_Update(
         pClassicData->IMU_Data.roll, dt, roll_stability_enabled, stand_up, true,
         &geometry_legs, &ROLL_GEOMETRY_DEFAULT_CONFIG);
-    // 旧接口正值为左伸右缩；新几何正值为左缩右伸，此处统一为腿控已有加减约定。
-    roll_output.leg_length_delta_m = -geometry_output.single_side_delta_m;
 #endif
 
     /* 腿长 PID。积分按输出限幅，避免长期悬空时累积。 */
@@ -166,6 +162,12 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
                          roll_output.leg_length_delta_m;
     float leg_target_r = pClassicData->Target_Data.Target_LegLong -
                          roll_output.leg_length_delta_m;
+#if ROLL_GEOMETRY_ENABLE
+    if (geometry_output.active) {
+        leg_target_l = geometry_output.left_target_m;
+        leg_target_r = geometry_output.right_target_m;
+    }
+#endif
     // Roll行程保护由算法完成；非站立工况继续沿用原有完整行程保护。
     if (!stand_up || LEG_CONTROL_TEST_MODE || force_min_leg_target) {
         if (leg_target_l < leg_knob_full_min_m) leg_target_l = leg_knob_full_min_m;
