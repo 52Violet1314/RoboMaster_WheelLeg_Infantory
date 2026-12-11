@@ -21,13 +21,15 @@
 typedef struct {
     float leg_length_delta_m;
     float support_force_delta_n;
+    float leg_length_mean_offset_m; // 限位时移动平均目标，优先保留roll腿长差。
 } RollStabilityOutput_t;
 
 void RollStability_Init(void);
 /* 角度环和角速度环共用enabled && stand_up许可；不满足时复位两个环。
  * enabled由腿控提供：leg_pid_enabled && !LEG_CONTROL_TEST_MODE && !force_min_leg_target。
  * 不额外要求LQR开启，保持旧角度环的使用条件。 */
-/* 旧roll算法在内部执行行程保护；调用方提供平均目标、实际腿长及工况边界。 */
+/* 算法内部优先保留腿长差；一腿到限位后移动平均目标由另一腿补足。
+ * 仅当两腿都到该纠正方向的极限时禁止继续同向积分，反向仍允许。 */
 typedef struct {
     float mean_target_m;
     float left_length_m;

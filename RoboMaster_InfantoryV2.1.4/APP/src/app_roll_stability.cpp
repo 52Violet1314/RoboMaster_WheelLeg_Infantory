@@ -50,9 +50,8 @@ RollStabilityOutput_t RollStability_Update(float roll_rad,
         std::isfinite(legs->min_length_m) && legs->min_length_m > 0.0f &&
         std::isfinite(legs->max_length_m) && legs->max_length_m > legs->min_length_m &&
         legs->mean_target_m >= legs->min_length_m && legs->mean_target_m <= legs->max_length_m) {
-        // 对称补偿受两侧较小余量约束，保持平均目标，不再把越界修正转移到另一腿。
-        const float angle_travel_m = std::fmin(legs->mean_target_m - legs->min_length_m,
-                                               legs->max_length_m - legs->mean_target_m);
+        // Use the full differential travel; shift the mean if either target reaches its limit.
+        const float angle_travel_m = 0.5f * (legs->max_length_m - legs->min_length_m);
         const float angle_error_rad = -roll_rad;
         const float angle_pd_m =
                 ROLL_ANGLE_LENGTH_PID_KP_M_PER_RAD * angle_error_rad -
@@ -60,9 +59,9 @@ RollStabilityOutput_t RollStability_Update(float roll_rad,
         const float previous_iout_m = ClampSymmetric(s_angle_iout_m, angle_travel_m);
         float increment_m = ROLL_ANGLE_LENGTH_PID_KI_M_PER_RAD_S * angle_error_rad * dt_s;
         // 旧算法正输出为左伸右缩，与新几何模块的正差分定义相反。
-        if ((increment_m > 0.0f && (legs->left_length_m >= legs->max_length_m ||
+        if ((increment_m > 0.0f && (legs->left_length_m >= legs->max_length_m &&
                                      legs->right_length_m <= legs->min_length_m)) ||
-            (increment_m < 0.0f && (legs->left_length_m <= legs->min_length_m ||
+            (increment_m < 0.0f && (legs->left_length_m <= legs->min_length_m &&
                                      legs->right_length_m >= legs->max_length_m))) {
             increment_m = 0.0f;
         }
@@ -78,6 +77,11 @@ RollStabilityOutput_t RollStability_Update(float roll_rad,
         s_angle_iout_m = ClampSymmetric(next_iout_m, angle_travel_m);
         output.leg_length_delta_m = ClampSymmetric(angle_pd_m + s_angle_iout_m,
                                                    angle_travel_m);
+        const float half_difference_m = fabsf(output.leg_length_delta_m);
+        const float target_mean_m = std::fmin(std::fmax(legs->mean_target_m,
+                                                       legs->min_length_m + half_difference_m),
+                                               legs->max_length_m - half_difference_m);
+        output.leg_length_mean_offset_m = target_mean_m - legs->mean_target_m;
     } else {
         s_angle_iout_m = 0.0f;
     }

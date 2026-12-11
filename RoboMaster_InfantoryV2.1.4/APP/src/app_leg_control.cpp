@@ -158,9 +158,11 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
 #endif
 
     /* 腿长 PID。积分按输出限幅，避免长期悬空时累积。 */
-    float leg_target_l = pClassicData->Target_Data.Target_LegLong +
+    const float roll_mean_target_m = pClassicData->Target_Data.Target_LegLong +
+                                    roll_output.leg_length_mean_offset_m;
+    float leg_target_l = roll_mean_target_m +
                          roll_output.leg_length_delta_m;
-    float leg_target_r = pClassicData->Target_Data.Target_LegLong -
+    float leg_target_r = roll_mean_target_m -
                          roll_output.leg_length_delta_m;
 #if ROLL_GEOMETRY_ENABLE
     if (geometry_output.active) {
