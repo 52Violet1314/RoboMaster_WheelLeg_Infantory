@@ -575,7 +575,7 @@ void CaculateTask(void *pvParameters) {
         StepClimbCommand_t step_cmd = {};
         step_cmd.allow_lqr = !left_length_test_active;
         step_cmd.force_not_up = left_length_test_active;
-#elif LEG_SWING_CONTROL_TEST_ENABLE && (STEP_CLIMB_SWING_TEST_ENABLE || STEP_CLIMB_CONTROL_ENABLE)
+#elif STEP_CLIMB_SWING_TEST_ENABLE || STEP_CLIMB_CONTROL_ENABLE
         const bool step_detection_enabled = (remote_snapshot.step_climb_enable != 0U);
         const StepClimbCommand_t step_cmd = StepClimb_Update(
                 cal_dt, step_detection_enabled, total_enable,

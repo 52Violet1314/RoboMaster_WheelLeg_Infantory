@@ -4,6 +4,7 @@
 #include "app_pid.h"
 #include "app_roll_stability.hpp"
 #include "app_roll_geometry.hpp"
+#include "app_step_climb_demo.hpp"
 #include <cmath>
 #include <cstdint>
 
@@ -250,7 +251,7 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
     pClassicData->Contronller_Data.F0_R = leg_r_out + spring_preload_f0_r
             + stand_offset_r
             - roll_output.support_force_delta_n;
-#if LEG_SWING_CONTROL_TEST_ENABLE
+#if STEP_CLIMB_CONTROL_ENABLE || STEP_CLIMB_SWING_TEST_ENABLE || LEG_SWING_CONTROL_TEST_ENABLE
     const float swing_output_limit = swing_joint_capacity_limit
             ? INFINITY : LEG_SWING_PID_OUTPUT_LIMIT_NM;
     const auto swing_torque = [&](Float_PID_Typedef &pid, bool enabled,

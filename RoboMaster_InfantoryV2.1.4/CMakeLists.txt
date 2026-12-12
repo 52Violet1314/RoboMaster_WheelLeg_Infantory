@@ -85,7 +85,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add project symbols (macros)
 option(STARTUP_SWING_CONTROL_ENABLE "TEST: enable the complete retract/swing startup sequence and its output" OFF)
 option(STARTUP_SWING_SPEED_TEST_ENABLE "Enable the suspended-chassis leg swing speed test" OFF)
-option(LEG_SWING_CONTROL_TEST_ENABLE "TEST: enable leg swing position PID and dependent step-climb sequences" OFF)
+option(LEG_SWING_CONTROL_TEST_ENABLE "TEST: enable standalone leg swing position PID; step-climb has its own switch" OFF)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     $<$<BOOL:${STARTUP_SWING_CONTROL_ENABLE}>:STARTUP_SWING_CONTROL_ENABLE=1>
     $<$<BOOL:${STARTUP_SWING_SPEED_TEST_ENABLE}>:STARTUP_SWING_SPEED_TEST_ENABLE=1>

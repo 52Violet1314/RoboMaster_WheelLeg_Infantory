@@ -8,7 +8,7 @@
 #define LEG_CONTROL_TEST_MODE                       0
 #define LEG_CONTROL_TEST_ENABLE_SPRING_COMPENSATION 1
 
-/* 实验性普通摆腿角度PID；依赖它的台阶摆腿流程也受此开关约束。 */
+/* 实验性普通摆腿角度PID开关；台阶动作独立由STEP_CLIMB_CONTROL_ENABLE控制。 */
 #ifndef LEG_SWING_CONTROL_TEST_ENABLE
 #define LEG_SWING_CONTROL_TEST_ENABLE 0
 #endif
