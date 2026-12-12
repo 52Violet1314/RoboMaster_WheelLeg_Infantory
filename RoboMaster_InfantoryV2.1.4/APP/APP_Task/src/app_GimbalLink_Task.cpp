@@ -1,6 +1,13 @@
 #include "app_GimbalLink_Task.h"
 #include "app_Task.hpp"
 #include "bsp_fdcan.h"
+#include "bsp_UART.h"
+
+#include <cstdio>
+
+#ifndef GIMBAL_LINK_REMOTE_DIAGNOSTICS
+#define GIMBAL_LINK_REMOTE_DIAGNOSTICS 1
+#endif
 
 struct GimbalLink_RxSequence {
     TickType_t last_valid_tick;
@@ -70,10 +77,19 @@ void app_GimbalLink_Task(void *pvParameters) {
     Remote_ControlSnapshot_t remote = {};
     Gimbal_ControlSnapshot_t gimbal;
     uint8_t sequence = 0U;
+#if GIMBAL_LINK_REMOTE_DIAGNOSTICS
+    TickType_t last_print_tick = xLastWakeTime;
+    bool remote_received = false;
+#endif
 
     while (1) {
         if (Remote_GimbalQueueHandle != NULL) {
-            xQueueReceive(Remote_GimbalQueueHandle, &remote, 0);
+            const BaseType_t received = xQueueReceive(Remote_GimbalQueueHandle, &remote, 0);
+#if GIMBAL_LINK_REMOTE_DIAGNOSTICS
+            if (received == pdPASS) remote_received = true;
+#else
+            (void)received;
+#endif
         }
         if ((Gimbal_RxQueueHandle != NULL) && (Gimbal_ControlQueueHandle != NULL) &&
             (xQueueReceive(Gimbal_RxQueueHandle, &gimbal, 0) == pdPASS)) {
@@ -87,10 +103,32 @@ void app_GimbalLink_Task(void *pvParameters) {
             uint8_t data[GIMBAL_LINK_FRAME_SIZE];
             /* 底盘遥控 yaw 与左转为正的 IMU 方向相反。Pitch 暂沿用摇杆符号。 */
             GimbalLink_EncodeRemote(-remote.target_yaw_vel, remote.target_gimbal_pitch_vel,
-                                    enabled, remote.autoaim_requested != 0U, sequence, data);
-            if (fdcanx_send_data(&hfdcan3, GIMBAL_LINK_REMOTE_ID, data, sizeof(data)) == 0U) {
+                                    enabled, remote.autoaim_requested != 0U, sequence, data,
+                                    remote.autoaim_switch_position != 0U);
+            const uint8_t send_result = fdcanx_send_data(&hfdcan3, GIMBAL_LINK_REMOTE_ID, data, sizeof(data));
+            if (send_result == 0U) {
                 ++sequence;
             }
+#if GIMBAL_LINK_REMOTE_DIAGNOSTICS
+            if (now - last_print_tick >= pdMS_TO_TICKS(500)) {
+                last_print_tick = now;
+                char line[192];
+                const int length = std::snprintf(line, sizeof(line),
+                    "REMOTE ch9_raw=%d ch9=%d pos=%u seen=%u timeout=%u total=%u vision=%u tx_result=%u data=%02X %02X %02X %02X %02X %02X %02X %02X\r\n",
+                    static_cast<int>(remote.autoaim_switch_channel) + 1024,
+                    static_cast<int>(remote.autoaim_switch_channel),
+                    static_cast<unsigned>(remote.autoaim_switch_position), remote_received ? 1U : 0U,
+                    static_cast<unsigned>(remote_data_timeout_flag), enabled ? 1U : 0U,
+                    remote.autoaim_requested != 0U ? 1U : 0U, static_cast<unsigned>(send_result),
+                    static_cast<unsigned>(data[0]), static_cast<unsigned>(data[1]),
+                    static_cast<unsigned>(data[2]), static_cast<unsigned>(data[3]),
+                    static_cast<unsigned>(data[4]), static_cast<unsigned>(data[5]),
+                    static_cast<unsigned>(data[6]), static_cast<unsigned>(data[7]));
+                if (length > 0 && static_cast<size_t>(length) < sizeof(line)) {
+                    (void)uart_try_print(line, static_cast<uint16_t>(length));
+                }
+            }
+#endif
         }
         vTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(1));
     }
