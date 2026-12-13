@@ -1,0 +1,45 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "HPM6750 Debug (OpenOCD + 板载 DAP)",
+            "type": "cortex-debug",
+            "request": "launch",
+            "servertype": "openocd",
+            "cwd": "${workspaceFolder}",
+            "executable": "${workspaceFolder}/build/output/rm_hpm6750_mainctrl.elf",
+            "serverpath": "${workspaceFolder}/tools/openocd/openocd.exe",
+            "gdbPath": "${workspaceFolder}/tools/toolchain/rv32imac_zicsr_zifencei_multilib_b_ext-win/bin/riscv32-unknown-elf-gdb.exe",
+            "configFiles": [
+                "${workspaceFolder}/tools/openocd/wildfire_hpm6750.cfg"
+            ],
+            "searchDir": [
+                "${workspaceFolder}/hpm_sdk_localized_for_hpm6750/boards/openocd",
+                "${workspaceFolder}/tools/openocd"
+            ],
+            "device": "HPM6750xVMx",
+            "runToEntryPoint": "main",
+            "preLaunchTask": "build",
+            "svdFile": "",
+            "rttConfig": { "enabled": false }
+        },
+        {
+            "name": "HPM6750 Attach (不复位)",
+            "type": "cortex-debug",
+            "request": "attach",
+            "servertype": "openocd",
+            "cwd": "${workspaceFolder}",
+            "executable": "${workspaceFolder}/build/output/rm_hpm6750_mainctrl.elf",
+            "serverpath": "${workspaceFolder}/tools/openocd/openocd.exe",
+            "gdbPath": "${workspaceFolder}/tools/toolchain/rv32imac_zicsr_zifencei_multilib_b_ext-win/bin/riscv32-unknown-elf-gdb.exe",
+            "configFiles": [
+                "${workspaceFolder}/tools/openocd/wildfire_hpm6750.cfg"
+            ],
+            "searchDir": [
+                "${workspaceFolder}/hpm_sdk_localized_for_hpm6750/boards/openocd",
+                "${workspaceFolder}/tools/openocd"
+            ],
+            "device": "HPM6750xVMx"
+        }
+    ]
+}

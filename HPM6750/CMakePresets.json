@@ -1,0 +1,46 @@
+{
+    "version": 3,
+    "cmakeMinimumRequired": { "major": 3, "minor": 13, "patch": 0 },
+    "configurePresets": [
+        {
+            "name": "base",
+            "hidden": true,
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build",
+            "environment": {
+                "GNURISCV_TOOLCHAIN_PATH": "${sourceDir}/tools/toolchain/rv32imac_zicsr_zifencei_multilib_b_ext-win",
+                "HPM_SDK_BASE": "${sourceDir}/hpm_sdk_localized_for_hpm6750",
+                "PATH": "${sourceDir}/tools/toolchain/rv32imac_zicsr_zifencei_multilib_b_ext-win/bin;${sourceDir}/tools/ninja;${sourceDir}/tools/python3;${sourceDir}/tools/cmake/bin;$penv{PATH}"
+            },
+            "cacheVariables": {
+                "HPM_BUILD_TYPE": "flash_xip"
+            }
+        },
+        {
+            "name": "Debug",
+            "displayName": "Debug (flash_xip)",
+            "inherits": "base",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+        },
+        {
+            "name": "Release",
+            "displayName": "Release (flash_xip)",
+            "inherits": "base",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+        },
+        {
+            "name": "Ram",
+            "displayName": "RAM 调试版（掉电丢，需调试器直接跑）",
+            "inherits": "base",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "HPM_BUILD_TYPE": "ram"
+            }
+        }
+    ],
+    "buildPresets": [
+        { "name": "Debug",   "configurePreset": "Debug" },
+        { "name": "Release", "configurePreset": "Release" },
+        { "name": "Ram",     "configurePreset": "Ram" }
+    ]
+}

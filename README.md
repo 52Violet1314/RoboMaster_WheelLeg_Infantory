@@ -20,8 +20,9 @@ RoboMaster 高校联盟赛轮腿步兵机器人嵌入式软件工程，基于 ST
 
 ```
 RoboMaster_Wheeleg_Infantory/
-├── RoboMaster_InfantoryV2.1.4/       # 轮腿步兵底盘控制固件（主工程）
+├── RoboMaster_InfantoryV2.1.4/       # 轮腿步兵底盘控制固件（STM32H723 主工程）
 ├── RoboMaster_Infantory_GimbalV1.0/  # 云台控制固件
+├── HPM6750/                          # 新主控固件（HPM6750 + 野火开发板，自包含工程）
 ├── Common/                           # 底盘/云台共享板间通信协议
 ├── Simmulation/                      # 腿长 LQR 求解 + 腿控仿真
 ├── TASK_LOG.md                       # 任务日志 + 分阶段实施方案
@@ -37,6 +38,8 @@ RoboMaster_Wheeleg_Infantory/
 | `TASK_LOG.md` | 对标完整版差距分析、任务清单（T1-T9）、Phase 0-5 实施方案 |
 | `ARCHITECTURE.md` | 双板 FreeRTOS 任务架构、IPC、1ms 事件链数据流 |
 | `REQUIREMENTS.md` | 44 项需求表（底盘/云台/射击/裁判/通信/安全/工程），含验收指标与状态跟踪 |
+| `HPM6750/README.md` | 新主控工程总览（自包含构建、硬件连接、任务表、命令行） |
+| `HPM6750/docs/` | STM32→HPM6750 移植对照、编译烧录调试、开发状态与路线 |
 
 ## 子工程说明
 

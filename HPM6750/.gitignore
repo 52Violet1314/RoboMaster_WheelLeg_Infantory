@@ -1,0 +1,30 @@
+# 构建产物
+build/
+build_*/
+cmake-build-*/
+
+# IDE / 缓存
+.idea/
+.cache/
+.vs/
+*.user
+*.iws
+compile_commands.json
+
+# 编译中间文件（少量漏网的手工编译产物）
+*.o
+*.obj
+*.d
+*.asm
+*.lst
+
+# 工程内工具链（体积 543MB，不入库；用 tools/fetch-tools.ps1 还原）
+tools/toolchain/
+tools/cmake/
+tools/ninja/
+tools/python3/
+tools/openocd/openocd.exe
+tools/openocd/tcl/
+
+# 命名规范化脚本的临时备份
+.rename_backup/

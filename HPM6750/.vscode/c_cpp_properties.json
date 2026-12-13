@@ -1,0 +1,40 @@
+{
+    "configurations": [
+        {
+            "name": "HPM6750",
+            "includePath": [
+                "${workspaceFolder}/app",
+                "${workspaceFolder}/app/ins",
+                "${workspaceFolder}/app/motor",
+                "${workspaceFolder}/app/comm",
+                "${workspaceFolder}/app/ctrl",
+                "${workspaceFolder}/app/shell",
+                "${workspaceFolder}/bsp",
+                "${workspaceFolder}/boards/wildfire_hpm6750",
+                "${workspaceFolder}/../Common",
+                "${workspaceFolder}/hpm_sdk_localized_for_hpm6750/arch",
+                "${workspaceFolder}/hpm_sdk_localized_for_hpm6750/drivers/inc",
+                "${workspaceFolder}/hpm_sdk_localized_for_hpm6750/soc/HPM6700/HPM6750",
+                "${workspaceFolder}/hpm_sdk_localized_for_hpm6750/soc/HPM6700/ip",
+                "${workspaceFolder}/hpm_sdk_localized_for_hpm6750/utils",
+                "${workspaceFolder}/hpm_sdk_localized_for_hpm6750/components/debug_console",
+                "${workspaceFolder}/hpm_sdk_localized_for_hpm6750/middleware/FreeRTOS/Source/include",
+                "${workspaceFolder}/hpm_sdk_localized_for_hpm6750/middleware/FreeRTOS/Source/portable/GCC/RISC-V",
+                "${workspaceFolder}/build/build_tmp/generated/include"
+            ],
+            "defines": [
+                "CONFIG_FREERTOS=1",
+                "USE_NONVECTOR_MODE=1",
+                "USE_SYSCALL_INTERRUPT_PRIORITY=1",
+                "FLASH_XIP=1",
+                "APP_MOTOR_OUTPUT_ENABLE=1"
+            ],
+            "compilerPath": "${workspaceFolder}/tools/toolchain/rv32imac_zicsr_zifencei_multilib_b_ext-win/bin/riscv32-unknown-elf-gcc.exe",
+            "cStandard": "c11",
+            "cppStandard": "c++17",
+            "intelliSenseMode": "gcc-x86",
+            "configurationProvider": "ms-vscode.cmake-tools"
+        }
+    ],
+    "version": 4
+}
