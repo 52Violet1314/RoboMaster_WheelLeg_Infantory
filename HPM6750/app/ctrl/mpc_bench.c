@@ -1,4 +1,4 @@
-/*
+﻿/*
  * mpc_bench.c —— 5 步 MPC 计算耗时基准（纯 C 矩阵运算 + mchtmr 计时）
  *
  * 计时口径：
@@ -19,6 +19,8 @@
 #include "hpm_mchtmr_drv.h"
 #include "app_log.h"
 #include "app_state.h"
+#include "FreeRTOS.h"
+#include "task.h"
 
 /* ------------------------------------------------------------------------- */
 /* 规模                                                                        */
@@ -64,6 +66,7 @@ static float s_Uref[MPC_NV];
 static float s_UminV[MPC_NV];
 static float s_UmaxV[MPC_NV];
 
+volatile Mpc_Bench_Result_t g_Mpc_Result;
 static bool s_Inited;
 static volatile float s_Sink;                 /* 防止编译器把计算优化掉 */
 
@@ -270,6 +273,7 @@ void App_Mpc_Bench_Init(void)
     Ticks = T1 - T0;
 
     s_Inited = true;
+    g_Mpc_Result.Preprocess_Us = Ticks / (MPC_MCHTMR_HZ / 1000000UL);
 
     App_Log("mpc", "预处理 Φ/Γ/H 一次: %lu us (%lu kcycle)",
             (unsigned long)(Ticks / (MPC_MCHTMR_HZ / 1000000UL)),
@@ -368,6 +372,15 @@ void App_Mpc_Bench_Run(uint32_t Iterations, uint32_t Runs)
     X0[8] = 0.02f;                    /* pitch 2 deg */
     X0[1] = 0.30f;                    /* 前进速度 */
 
+    /* FreeRTOS 的 RISC-V 端口虽然保存了 f0-f31，但基准仍挂起调度器：
+     * ① 排除任务切换对计时的干扰；② 保证结果可重复。
+     * 注意上电自动运行时调度器还没启动，此时不能调用 vTaskSuspendAll()。 */
+    {
+        const bool Sched_Running = (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING);
+        if (Sched_Running) {
+            vTaskSuspendAll();
+        }
+
     for (uint32_t R = 0U; R < Runs; R++) {
         uint32_t Ticks;
 
@@ -383,12 +396,25 @@ void App_Mpc_Bench_Run(uint32_t Iterations, uint32_t Runs)
         }
     }
 
+    if (Sched_Running) {
+        (void)xTaskResumeAll();
+    }
+    }
+
     {
         const uint32_t Avg = Ticks_Sum / Runs;
         const uint32_t Us_Avg = Avg / (MPC_MCHTMR_HZ / 1000000UL);
         const uint32_t Us_Min = Ticks_Min / (MPC_MCHTMR_HZ / 1000000UL);
         const uint32_t Us_Max = Ticks_Max / (MPC_MCHTMR_HZ / 1000000UL);
         const uint32_t Cyc_Avg = Mpc_Cycles(Avg);
+
+        g_Mpc_Result.Iterations = Iterations;
+        g_Mpc_Result.Runs       = Runs;
+        g_Mpc_Result.Avg_Us     = Us_Avg;
+        g_Mpc_Result.Min_Us     = Us_Min;
+        g_Mpc_Result.Max_Us     = Us_Max;
+        g_Mpc_Result.Avg_Cycles = Cyc_Avg;
+        g_Mpc_Result.Valid      = 1U;
 
         App_Log("mpc", "N=%u 步 / %u 变量 / %lu 次迭代 / %lu 样本",
                 (unsigned)MPC_NP, (unsigned)MPC_NV,

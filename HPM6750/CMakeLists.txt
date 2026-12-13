@@ -1,4 +1,4 @@
-# =============================================================================
+﻿# =============================================================================
 # RoboMaster 轮腿步兵 —— HPM6750 主控固件
 #
 #   MCU   : HPM6750IVM1（双 RISC-V，816MHz）
@@ -143,6 +143,14 @@ sdk_compile_definitions(-DUSE_SYSCALL_INTERRUPT_PRIORITY=1)
 
 # 工程级开关：0 = 只收发不发（台架自检），1 = 允许驱动电机
 sdk_compile_definitions(-DAPP_MOTOR_OUTPUT_ENABLE=1)
+
+# 台架：上电自动跑一次 MPC 基准（结果存 g_Mpc_Result，可在无串口时用调试器读）
+option(APP_MPC_BENCH_AUTORUN "Run MPC benchmark once at boot" OFF)
+if(APP_MPC_BENCH_AUTORUN)
+    sdk_compile_definitions(-DAPP_MPC_BENCH_AUTORUN=1)
+else()
+    sdk_compile_definitions(-DAPP_MPC_BENCH_AUTORUN=0)
+endif()
 
 # ---------------------------------------------------------------------------
 # 5. 头文件路径

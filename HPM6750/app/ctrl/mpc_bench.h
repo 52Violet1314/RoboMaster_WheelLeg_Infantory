@@ -1,4 +1,4 @@
-/*
+﻿/*
  * mpc_bench.h —— 5 步时域 MPC 的**计算耗时**基准
  *
  * 目的不是做控制器，而是回答两个工程问题：
@@ -27,6 +27,20 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/** 基准结果（同时放在全局里，便于没有串口时用调试器读） */
+typedef struct {
+    uint32_t Iterations;
+    uint32_t Runs;
+    uint32_t Avg_Us;
+    uint32_t Min_Us;
+    uint32_t Max_Us;
+    uint32_t Avg_Cycles;
+    uint32_t Preprocess_Us;
+    uint32_t Valid;
+} Mpc_Bench_Result_t;
+
+extern volatile Mpc_Bench_Result_t g_Mpc_Result;
 
 /** 构建 Φ/Γ/H（一次性，可在上电时调用；重复调用只构建一次） */
 void App_Mpc_Bench_Init(void);
