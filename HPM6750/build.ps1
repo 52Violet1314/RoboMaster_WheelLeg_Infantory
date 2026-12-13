@@ -15,6 +15,7 @@ param(
     [string]$Config = "Debug",
     [ValidateSet("flash_xip", "ram")]
     [string]$BuildType = "flash_xip",
+    [switch]$Fpu,
     [int]$Jobs = 0,
     [switch]$Verbose
 )
@@ -41,7 +42,7 @@ $env:GNURISCV_TOOLCHAIN_PATH = $Toolchain
 $env:PATH = "$Toolchain\bin;$NinjaDir;$PythonDir;$(Split-Path $CMake -Parent);$env:PATH"
 
 # 编译器/链接器中间文件也放进 build/，避免受系统 %TEMP% 权限影响
-$BuildDir = Join-Path $Root "build"
+if ($Fpu) { $BuildDir = Join-Path $Root "build_fpu" } else { $BuildDir = Join-Path $Root "build" }
 $TmpDir   = Join-Path $BuildDir "tmp"
 if (-not (Test-Path $TmpDir)) { New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null }
 $env:TMP  = $TmpDir
@@ -60,9 +61,11 @@ if ($Rebuild -and (Test-Path $BuildDir)) {
     New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
 }
 
+$fpuArg = if ($Fpu) { "-DHPM_FPU=ON" } else { "-DHPM_FPU=OFF" }
 & $CMake -S $Root -B $BuildDir -G Ninja `
     "-DHPM_BUILD_TYPE=$BuildType" `
-    "-DCMAKE_BUILD_TYPE=$Config"
+    "-DCMAKE_BUILD_TYPE=$Config" `
+    $fpuArg
 if ($LASTEXITCODE -ne 0) { throw "cmake 配置失败" }
 
 # ---------------------------------------------------------------------------

@@ -116,6 +116,28 @@ endif()
 # 让 gcc 的中间文件走管道而不是 %TEMP%：受限环境（沙箱终端）下 %TEMP% 不可写时
 # 这条能同时救 C / C++ / 汇编（launcher 对 ASM 规则不生效，-pipe 对全部生效）。
 sdk_compile_options(-pipe)
+
+# ---------------------------------------------------------------------------
+# 硬件浮点开关（默认关，保持与先前构建一致）
+#   -DHPM_FPU=ON  -> -march=rv32imafc_zicsr_zifencei -mabi=ilp32f
+#
+# HPM6750 的 D25F 核带单精度 FPU。默认构建是 rv32imac/ilp32（**软浮点**），
+# 所有 float 运算走 libgcc 的 __mulsf3/__addsf3，对 MPC 这种浮点密集负载会慢
+# 一个数量级。工具链自带 rv32imafc/ilp32f multilib，打开这个开关即可切换。
+#
+# 注意：ABI 变了，必须全量重编（-Rebuild）；和预编译库混用时也要确认 ABI 一致。
+# ---------------------------------------------------------------------------
+option(HPM_FPU "Use hardware single-precision FPU (rv32imafc / ilp32f)" OFF)
+if(HPM_FPU)
+    sdk_compile_options(-march=rv32imafc_zicsr_zifencei)
+    sdk_compile_options(-mabi=ilp32f)
+    # 链接也必须换 ABI，否则 gcc 仍按默认 -mabi=ilp32 去挑 libm_nano.a（软浮点）
+    sdk_ld_options(-march=rv32imafc_zicsr_zifencei)
+    sdk_ld_options(-mabi=ilp32f)
+    message(STATUS "FPU: ON  (-march=rv32imafc_zicsr_zifencei -mabi=ilp32f)")
+else()
+    message(STATUS "FPU: OFF (rv32imac / ilp32, 软浮点)")
+endif()
 sdk_compile_definitions(-DUSE_NONVECTOR_MODE=1)
 sdk_compile_definitions(-DUSE_SYSCALL_INTERRUPT_PRIORITY=1)
 
@@ -163,6 +185,7 @@ sdk_app_src(app/ctrl/vmc.c)
 sdk_app_src(app/ctrl/leg_ctrl.c)
 sdk_app_src(app/ctrl/balance.c)
 sdk_app_src(app/ctrl/control.c)
+sdk_app_src(app/ctrl/mpc_bench.c)
 
 # BSP（面向对象驱动）：CAN FD / UART(RS485+DMA) / DMA / SPI / I2C
 set(BSP_SOURCES

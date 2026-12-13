@@ -1,4 +1,4 @@
-# HPM6750 主控固件（轮腿步兵 · 新主控）
+﻿# HPM6750 主控固件（轮腿步兵 · 新主控）
 
 RoboMaster 轮腿步兵的新一代底盘主控固件。主控从 **STM32H723VGT6** 换成
 **先楫 HPM6750（双 RISC-V，816 MHz）**，运行平台是**野火 HPM6750 开发板
@@ -16,7 +16,8 @@ RoboMaster 轮腿步兵的新一代底盘主控固件。主控从 **STM32H723VGT
 ```powershell
 cd HPM6750
 
-.\build.ps1            # 编译（不需要装任何环境变量，工具链在 tools/ 里）
+.\build.cmd            # 编译（不需要装任何环境变量，工具链在 tools/ 里）
+.\build.cmd -Fpu       # 硬件浮点构建（rv32imafc/ilp32f，MPC 快一个数量级）
 .\tools\flash.ps1      # 编译 + OpenOCD 烧写（板载 DAP）
 ```
 
@@ -175,4 +176,5 @@ tasks                    任务栈水位
 | `docs/02_编译烧录调试.md` | 工具链版本、构建产物、OpenOCD/J-Link 烧录、GDB 调试、常见故障 |
 | `docs/03_开发状态与路线.md` | 本次交付内容、未完成项、分阶段路线与验收判据 |
 | `docs/04_审查修正记录.md` | 交付前静态审查修正的 7 个缺陷 + 刻意保持的 4 项 |
+| `docs/05_MPC耗时与浮点选项.md` | MPC 耗时基准的测法、hpm_math 可用性结论、硬件浮点开关 |
 | `tools/README.md` | 本地化工具的版本与还原方法 |

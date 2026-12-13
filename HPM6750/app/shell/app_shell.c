@@ -25,6 +25,7 @@
 #include "app_remote.h"
 #include "app_boardlink.h"
 #include "control.h"
+#include "mpc_bench.h"
 #include "app_rtos.h"
 
 /* ------------------------------------------------------------------------- *
@@ -96,6 +97,7 @@ static void Cmd_Help(void)
         "  link                    板间通信统计\r\n"
         "  ctrl                    控制状态\r\n"
         "  ctrl reset              清故障锁存\r\n"
+        "  mpc [iters] [runs]       MPC 计算耗时（默认 50 次迭代 / 100 样本）\r\n"
         "  tasks                   任务栈水位\r\n"
         "\r\n");
 }
@@ -395,6 +397,11 @@ static void Shell_Exec(char *line)
                     App_Mode_Name(g_App.Mode), (int)App_Control_Enabled(),
                     (unsigned long)g_App.Fault, (unsigned long)App_Control_Last_Us());
         }
+} else if (strcmp(Argv[0], "mpc") == 0) {
+        /* mpc [迭代次数] [样本数]：显示 5 步 MPC 的计算耗时 */
+        const uint32_t Iters = (Argc >= 2) ? (uint32_t)strtoul(Argv[1], NULL, 0) : 50U;
+        const uint32_t Runs  = (Argc >= 3) ? (uint32_t)strtoul(Argv[2], NULL, 0) : 100U;
+        App_Mpc_Bench_Run(Iters, Runs);
     } else if (strcmp(Argv[0], "tasks") == 0) {
         Cmd_Tasks();
     } else {

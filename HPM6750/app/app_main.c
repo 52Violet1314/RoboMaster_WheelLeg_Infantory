@@ -27,6 +27,7 @@
 #include "app_remote.h"
 #include "app_boardlink.h"
 #include "control.h"
+#include "mpc_bench.h"
 
 static void Report(const char *Name, Bsp_Status_t St)
 {
@@ -56,6 +57,7 @@ int main(void)
 
     App_Shell_Init();
     App_Control_Init();
+    App_Mpc_Bench_Init();          /* 一次性构建 Φ/Γ/H，并打印耗时 */
 
     LOG_T("init", "初始化完成，进入调度器");
     App_Rtos_Start();
