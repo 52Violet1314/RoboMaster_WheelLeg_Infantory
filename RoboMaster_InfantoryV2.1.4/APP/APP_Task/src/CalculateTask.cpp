@@ -712,15 +712,19 @@ void CaculateTask(void *pvParameters) {
 #endif
 #endif
 
+        // 台阶模式仅在已起身等待检测时强制最长；动作和短腿恢复仍按原状态机。
+        const bool step_height_mode = STEP_CLIMB_CONTROL_ENABLE && remote_snapshot.step_climb_enable != 0U;
+        const bool step_wait_height = step_height_mode && stand_up && lqr_enabled &&
+                                      StepClimb_GetState() == STEP_CLIMB_ARMED;
         const bool hold_leg_target = startup_holds_length || step_cmd.override_leg_length;
 #if LEG_CONTROL_TEST_MODE
         const bool override_leg_target = false;
         const float override_leg_target_m = 0.0f;
 #else
         /* 离地是并行控制覆盖：不关闭 LQR 或任何补偿，只将腿长目标设为
-         * 0.340 m。该状态来自上一拍在起身工作角内完成确认的 Fn 结果。 */
+         * 最长基础目标（非台阶模式再由腿控限到330mm）。该状态来自上一拍在起身工作角内完成确认的 Fn 结果。 */
         const bool override_leg_target =
-                airborne_control_active || hold_leg_target;
+                airborne_control_active || hold_leg_target || step_wait_height;
         float override_leg_target_m = GROUND_DETECTION_LEG_TARGET_M;
         if (startup_holds_length) {
             override_leg_target_m = startup_cmd.leg_length_target_m;
@@ -729,7 +733,7 @@ void CaculateTask(void *pvParameters) {
         }
 #endif
         LegControl_Update(pClassicData, cal_dt, stand_up, leg_pid_enabled, lqr_enabled,
-                          airborne_control_active,
+                          airborne_control_active, step_height_mode,
                           remote_snapshot.leg_length_channel,
                           override_leg_target, override_leg_target_m, hold_leg_target,
 #if STEP_CLIMB_LEFT_LENGTH_TEST_ENABLE
