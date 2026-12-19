@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "hil_win.h"
 
 #define G 9.81
 #define WHEEL_R .060
@@ -43,7 +44,28 @@ typedef struct {
   double offset_rot[2][LINK_COUNT][3][3];
   double angles[2][8];
 } LinkageVisual;
+enum JumpStage { DRIVE, CROUCH, PUSH, RELEASE, FLIGHT, LAND };
+static const char *jump_names[]={"DRIVE","CROUCH","PUSH","RELEASE","FLIGHT","LAND"};
 typedef struct {
+  enum JumpStage stage;
+  int vertical;
+  double start_x,start_y,peak_tp,launch_speed;
+  double min_push_tau;
+  double since, takeoff_z, rise, peak_tau, max_len, min_len;
+} Jump;
+typedef enum {REC_IDLE,REC_DOWN,REC_FLIP,REC_SETTLE,REC_LIFT,REC_SWEEP,
+              REC_STAND,REC_BALANCE,REC_FAULT} RecoveryStage;
+typedef struct {
+  RecoveryStage stage;
+  int front[2],pending;
+  double start,since,sign,length,ref[2],goal[2],hip[2],force[2];
+} Recovery;
+typedef struct {
+  int active_model;
+  Recovery recovery;
+  double original_range[2][2];
+  double drive_leg, joint_nm[2][2];
+  Jump jump;
   mjModel* m; mjData* d; Ids id; WheelLegMPC mpc; PID length_pid[2], anti;
   double dt, target_len, speed, target_speed, turn_rate, target_yaw, f0, pos, pos_i, last_theta[2];
   double last_len[2], d_len[2], dd_len[2], d_theta[2], dd_theta[2], last_z_velocity;
@@ -138,21 +160,20 @@ static double trim(double l) {
   static const double b[]={.040,.040,.037,.027,.0205,.017,.0145,.012};
   if(l<=a[0]) return b[0]; for(int i=1;i<8;i++) if(l<=a[i]) return b[i-1]+(l-a[i-1])*(b[i]-b[i-1])/(a[i]-a[i-1]); return b[7];
 }
-/* Exact continuous fit used by app_leg_force_compensation.cpp.  The returned
-   value is the motor compensation (negative = retract); the passive spring is
-   the equal and opposite positive extension force. */
+/* Exact continuous model used by app_leg_force_compensation.cpp: gas spring
+   across the kite four-bar, F0 = -J(L)*K/(s(L)-s0).  The returned value is the
+   motor compensation (negative = retract); the passive spring is the equal and
+   opposite positive extension force. */
+#define LEG_COMP_P0_M2 0.031751562
+#define LEG_COMP_P1    0.125000000
+#define LEG_COMP_C_NM2 1.570828598
+#define LEG_COMP_S0_M  0.145000000
 static double leg_spring_compensation(double length) {
-  if(!isfinite(length)||length<.130)return 0;
-  if(length>.380)length=.380;
-  if(length<.140) {
-    double t=(length-.130)/.010,h01=-2*t*t*t+3*t*t,h11=t*t*t-t*t;
-    return -28*h01+(.010*-222.33253)*h11;
-  }
-  double z=(length-.260)/.120;
-  double base=((((.83489717*z-6.16044808)*z+2.88790652)*z+.91684180)*z-36.96640998);
-  if(length<=.300)return base;
-  double t=(length-.300)/.080,s=6*t*t*t*t*t-15*t*t*t*t+10*t*t*t;
-  return base-2.5*s;
+  if(!isfinite(length))return 0;
+  if(length<.140)length=.140;
+  else if(length>.380)length=.380;
+  double s=sqrt(LEG_COMP_P0_M2+LEG_COMP_P1*length*length);
+  return -LEG_COMP_C_NM2*length/(s*(s-LEG_COMP_S0_M));
 }
 static void measure(const Ctrl*c,Meas*o) {
   double r[3][3],w[3],cy,sy; quat_matrix(c->d->qpos+3,r);
@@ -197,8 +218,10 @@ static void state(Ctrl*c,const Meas*q) {
   double vx=WHEEL_R*.5*(q->wheel_vel[0]+q->wheel_vel[1]);
   c->pos+=(vx-c->target_speed)*c->dt;
   c->x[0]=c->pos; c->x[1]=vx-c->target_speed; c->x[2]=wrap(q->yaw-c->target_yaw); c->x[3]=q->om[2];
-  c->x[4]=-(q->theta[0]-trim(c->target_len)); c->x[5]=-c->d_theta[0];
-  c->x[6]=-(q->theta[1]-trim(c->target_len)); c->x[7]=-c->d_theta[1]; c->x[8]=q->pitch; c->x[9]=q->om[1];
+  // Push trim calibrated in simulation for the 25 kg / 450 N model.
+  double reference=c->jump.vertical && c->jump.stage==PUSH?.012:trim(c->target_len);
+  c->x[4]=-(q->theta[0]-reference); c->x[5]=-c->d_theta[0];
+  c->x[6]=-(q->theta[1]-reference); c->x[7]=-c->d_theta[1]; c->x[8]=q->pitch; c->x[9]=q->om[1];
 }
 static void measure_contact_support(Ctrl*c) {
   c->contact_fn[0]=c->contact_fn[1]=0;
@@ -253,18 +276,71 @@ static void scope_sample(Ctrl*c) {
   s->support[4][at]=(float)c->ground_detector.config.off_threshold_n;
   s->support[5][at]=(float)(c->ground_detector.config.off_threshold_n*c->ground_detector.config.on_ratio);
 }
+enum { HYBRID_PERIOD=40 };
+static int local_preview, hybrid;
+static unsigned hybrid_phase;
+static const char *mode_name(void) {
+  if(hil_port==INVALID_HANDLE_VALUE || local_preview) return "PC";
+  return hybrid ? "Hybrid 1/40 HPM6750" : "HPM6750 HIL";
+}
 static void control(Ctrl*c,const Meas*q) {
   double hip_limit=c->rear_pose_active?COMPLIANT_HIP_LIMIT:HIP_LIMIT;
   float lim[4]={WHEEL_LIMIT,WHEEL_LIMIT,(float)hip_limit,(float)hip_limit}, off[4]; mjtNum* v=c->d->ctrl;
   c->pos_i=clip(c->pos_i+c->x[0]*c->dt,-1,1); off[0]=off[1]=.6f*(float)c->pos_i; off[2]=off[3]=0;
-  if(!wheelleg_mpc_evaluate(&c->mpc,c->x,lim,off,c->u)) memset(c->u,0,sizeof(c->u));
+  // Every step gets a fresh MPC result. Never interpolate or reuse a stale torque.
+  int board_step=!local_preview && hil_port!=INVALID_HANDLE_VALUE;
+  if(board_step && hybrid) {
+    board_step=hybrid_phase==0;
+    hybrid_phase=(hybrid_phase+1)%HYBRID_PERIOD;
+  }
+  if(hil_loop || board_step) hil_step(&c->mpc,(float)c->target_len,c->x,lim,off,c->u);
+  else if(!wheelleg_mpc_evaluate(&c->mpc,c->x,lim,off,c->u)) memset(c->u,0,sizeof(c->u));
   for(int k=0;k<2;k++) { v[c->id.awheel[k]]=c->u[k]; v[c->id.ahip[k]]=c->u[k+2]+c->u[k]; }
   double ac=pid(&c->anti,0,q->theta[0]-q->theta[1],c->dt); v[c->id.ahip[0]]-=ac; v[c->id.ahip[1]]+=ac;
   for(int k=0;k<2;k++) {
-    double desired_total=c->f0+pid(&c->length_pid[k],c->target_len,q->len[k],c->dt);
+    double desired_total=c->jump.stage==PUSH ? 0 : c->f0+pid(&c->length_pid[k],c->target_len,q->len[k],c->dt);
     double compensation=leg_spring_compensation(q->len[k]);
     c->spring_force[k]=-compensation;
     c->leg_force_cmd[k]=clip(desired_total+compensation,-FORCE_LIMIT,FORCE_LIMIT);
+    if(c->active_model) {
+      double l=q->len[k], s=sqrt(LEG_COMP_P0_M2+LEG_COMP_P1*l*l);
+      c->spring_force[k]=450*.125*l/s;
+      int dof=c->m->jnt_dofadr[c->id.slide[k]];
+      double speed=c->d->qvel[dof];
+      if(c->jump.stage==CROUCH || c->jump.stage==DRIVE)
+        desired_total-=265*speed;
+      if(c->jump.stage==LAND && c->d->time-c->jump.since<.2)
+        desired_total+=(c->jump.vertical?165:80)*fmax(0,-speed);
+      if(c->jump.stage==FLIGHT || c->jump.stage==RELEASE) {
+        // Free flight needs no static ground-load bias.
+        desired_total-=c->f0;
+        v[c->id.awheel[k]]=0;
+        v[c->id.ahip[k]]-=c->u[k];
+        c->pos_i=c->pos=0;
+      }
+      // Symmetric VMC: max joint magnitude = J*abs(Fmotor) + abs(Tp)/2.
+      double a=.21,b=.25;
+      double alpha=acos(clip((a*a+l*l-b*b)/(2*a*l),-1,1));
+      double j=a*sin(alpha)*l*l/(l*l+b*b-a*a);
+      if(c->jump.stage==PUSH) {
+        double wheel=v[c->id.awheel[k]];
+        double bound=c->jump.vertical?4.0:0.0;
+        double tp=clip(clip(v[c->id.ahip[k]],-hip_limit,hip_limit)-wheel,-bound,bound);
+        v[c->id.ahip[k]]=wheel+tp;
+        c->jump.peak_tp=fmax(c->jump.peak_tp,fabs(tp));
+      }
+      // Allocate common-mode pitch first. The remaining differential torque
+      // drives the slide by virtual work, without commanding contact force.
+      double half_tp=.5*(clip(v[c->id.ahip[k]],-hip_limit,hip_limit)-v[c->id.awheel[k]]);
+      double cap=fmin(400,(40-fabs(half_tp))/fmax(j,1e-6));
+      c->leg_force_cmd[k]=c->jump.stage==PUSH?cap:clip(desired_total-c->spring_force[k],-cap,cap);
+      double ext=j*c->leg_force_cmd[k];
+      c->joint_nm[k][0]=half_tp-ext;
+      c->joint_nm[k][1]=half_tp+ext;
+      if(c->jump.stage==PUSH)c->jump.min_push_tau=fmin(c->jump.min_push_tau,ext);
+      if(c->jump.stage!=DRIVE)
+        c->jump.peak_tau=fmax(c->jump.peak_tau,fmax(fabs(c->joint_nm[k][0]),fabs(c->joint_nm[k][1])));
+    }
     v[c->id.aleg[k]]=c->leg_force_cmd[k];
     c->d->qfrc_applied[c->m->jnt_dofadr[c->id.slide[k]]]=c->spring_force[k];
     v[c->id.awheel[k]]=clip(v[c->id.awheel[k]],-WHEEL_LIMIT,WHEEL_LIMIT);
@@ -275,7 +351,23 @@ static void control(Ctrl*c,const Meas*q) {
     c->tp_cmd[k]=v[c->id.ahip[k]]-v[c->id.awheel[k]];
   }
 }
+static void recovery_limits(Ctrl*c,int enabled){
+  // Slide travel is measured along the leg axis, with a lateral wheel offset.
+  for(int k=0;k<2;k++){
+    int id=c->id.slide[k];
+    const mjtNum *offset=c->m->body_pos+3*c->m->jnt_bodyid[id];
+    for(int end=0;end<2;end++){
+      double l=end?.340:.140;
+      c->m->jnt_range[2*id+end]=enabled?
+        sqrt(l*l-offset[1]*offset[1])-hypot(offset[0],offset[2]):c->original_range[k][end];
+    }
+  }
+}
 static void reset(Ctrl*c) {
+  if(c->recovery.stage!=REC_IDLE)recovery_limits(c,0);
+  memset(&c->recovery,0,sizeof c->recovery);
+  memset(&c->jump,0,sizeof c->jump);
+  memset(c->joint_nm,0,sizeof c->joint_nm);
   mjModel*m=c->m; mjData*d=c->d; mj_resetData(m,d); d->qpos[0]=1.25; d->qpos[1]=6.75; d->qpos[2]=c->target_len+WHEEL_R; d->qpos[3]=1;
   for(int k=0;k<2;k++) { int h=m->jnt_qposadr[c->id.hip[k]],s=m->jnt_qposadr[c->id.slide[k]]; d->qpos[h]=HIP_VERTICAL;
     d->qpos[s]=clip(c->target_len-LEG_NOMINAL,m->jnt_range[2*c->id.slide[k]],m->jnt_range[2*c->id.slide[k]+1]); pid_reset(&c->length_pid[k]); }
@@ -292,31 +384,155 @@ static int init(Ctrl*c,mjModel*m,mjData*d,double leg,double speed) {
   memset(c,0,sizeof(*c));c->m=m;c->d=d;c->dt=m->opt.timestep;c->target_len=clip(leg,LEG_MIN,LEG_MAX);c->speed=speed;
   c->length_pid[0]=(PID){3000,10,80,FORCE_LIMIT,20,0,0,0};c->length_pid[1]=c->length_pid[0];c->anti=(PID){3,.3,.1,6,2,0,0,0};
   if(!ids(m,&c->id)||!linkage_visual_init(c))return 0;wheelleg_mpc_init(&c->mpc);if(!wheelleg_mpc_select_length(&c->mpc,(float)c->target_len))return 0;
+  for(int k=0;k<2;k++)for(int end=0;end<2;end++)
+    c->original_range[k][end]=m->jnt_range[2*c->id.slide[k]+end];
   for(int i=0;i<m->nbody;i++)c->f0+=m->body_mass[i];c->f0=(.5*c->f0-m->body_mass[c->id.bwheel[0]])*G;reset(c);Meas z;measure(c,&z);c->target_yaw=z.yaw;return 1;
 }
 static void set_leg_target(Ctrl*c,double length) {
   c->target_len=clip(length,LEG_MIN,LEG_MAX);
   wheelleg_mpc_select_length(&c->mpc,(float)c->target_len);
-  for(int side=0;side<2;side++) pid_reset(&c->length_pid[side]);
+  if(!c->active_model || fabs(length-c->last_len[0])>.05)
+    for(int side=0;side<2;side++) pid_reset(&c->length_pid[side]);
 }
+static void jump_stage(Ctrl*c,enum JumpStage next) {
+  c->jump.stage=next;c->jump.since=c->d->time;
+  if(next==FLIGHT)printf("# Minimum extension torque %.3f Nm\n",c->jump.min_push_tau);
+  if(next==PUSH){c->jump.start_x=c->d->subtree_com[0];c->jump.start_y=c->d->subtree_com[1];}
+  if(next==LAND && c->jump.takeoff_z>0)
+    printf("# peak Tp %.2f Nm, COM displacement %.1f mm\n",c->jump.peak_tp,
+           1000*hypot(c->d->subtree_com[0]-c->jump.start_x,c->d->subtree_com[1]-c->jump.start_y));
+  if(next==RELEASE || next==LAND)set_leg_target(c,.270);
+  printf("# %.3f %s rise %.1f mm length %.1f..%.1f mm peak %.2f Nm\n",
+         c->d->time,jump_names[next],1000*c->jump.rise,1000*c->jump.min_len,
+         1000*c->jump.max_len,c->jump.peak_tau);
+}
+static void start_jump(Ctrl*c,int vertical) {
+  if(!c->active_model || c->jump.stage!=DRIVE || c->rear_pose_active)return;
+  memset(&c->jump,0,sizeof c->jump);
+  c->jump.vertical=vertical;
+  if(vertical){
+    Meas q;measure(c,&q);
+    double forward=c->d->qvel[0]*cos(q.yaw)+c->d->qvel[1]*sin(q.yaw);
+    if(fabs(forward)>.05){
+      c->jump.launch_speed=forward;
+      c->target_speed=forward;
+      c->pos=c->pos_i=0;
+    }
+  }
+  c->jump.min_len=c->jump.max_len=c->target_len;
+  c->jump.min_push_tau=40;
+  jump_stage(c,CROUCH);
+}
+static void request_jump(Ctrl*c){start_jump(c,0);}
+static void jump_before(Ctrl*c,const Meas*q) {
+  Jump*j=&c->jump;
+  double elapsed=c->d->time-j->since;
+  double hi=fmax(q->len[0],q->len[1]),lo=fmin(q->len[0],q->len[1]);
+  j->min_len=fmin(j->min_len,lo);j->max_len=fmax(j->max_len,hi);
+  if(j->stage==CROUCH) {
+    if(c->target_len!=.141)set_leg_target(c,fmax(.141,c->target_len-.45*c->dt));
+    if(elapsed>2)jump_stage(c,LAND);
+    else if(elapsed>.55 && hi<.144 && lo>=.140 && fabs(c->d_len[0])<.04 &&
+            fabs(c->d_len[1])<.04 && c->contact_fn[0]>20 && c->contact_fn[1]>20)
+      jump_stage(c,PUSH);
+  } else if(j->stage==PUSH && (hi>=.325 || elapsed>.4 || ground_detection_airborne(&c->ground_detector)))
+    jump_stage(c,RELEASE);
+  else if(j->stage==FLIGHT && elapsed>=.26 && c->target_len<.270)
+    set_leg_target(c,j->vertical?.320:.270); // Extend after the nominal apex for landing travel.
+  else if(j->stage==RELEASE && elapsed>.04)jump_stage(c,LAND);
+  else if(j->stage==LAND && elapsed>.85 && c->contact_fn[0]>20 && c->contact_fn[1]>20)
+    jump_stage(c,DRIVE);
+}
+static void jump_after(Ctrl*c) {
+  // Use actual simulated contact for event timing; keep the filtered detector on the scope.
+  double fn=c->contact_fn[0]+c->contact_fn[1],z=c->d->subtree_com[2];
+  if((c->jump.stage==RELEASE || c->jump.stage==PUSH) && fn<.02) {
+    set_leg_target(c,.140);
+    c->jump.takeoff_z=z;
+    jump_stage(c,FLIGHT);
+  } else if(c->jump.stage==FLIGHT) {
+    c->jump.rise=fmax(c->jump.rise,z-c->jump.takeoff_z);
+    if(fn>2)jump_stage(c,LAND);
+  }
+}
+#include "self_right.h"
 static void tick(Ctrl*c) {
+  if(c->active_model)mj_forward(c->m,c->d);
   Meas q; measure(c,&q);
-  c->target_speed += clip(c->speed-c->target_speed,-5*c->dt,5*c->dt);
+  if(c->recovery.stage!=REC_IDLE && recovery_step(c,&q)){
+    update_derivatives(c,&q);state(c,&q);
+    mj_forward(c->m,c->d);update_ground_detection(c,&q);
+    scope_sample(c);update_linkage_visual(c);mj_step(c->m,c->d);
+    return;
+  }
+  if(c->active_model && c->jump.stage==DRIVE && c->drive_leg!=c->target_len)
+    set_leg_target(c,c->target_len+clip(c->drive_leg-c->target_len,-.45*c->dt,.45*c->dt));
+  double request=c->speed;
+  if(c->jump.stage!=DRIVE){
+    jump_before(c,&q);
+    if(c->jump.stage!=LAND || !c->jump.vertical)request=c->jump.launch_speed;
+    c->turn_rate=0;
+  }
+  // Drop accumulated travel error when the driver releases or reverses.
+  if(c->active_model && c->target_speed!=0 && request*c->target_speed<=0)
+    c->pos=c->pos_i=0;
+  double dv=(c->active_model?9.0:5.0)*c->dt;
+  c->target_speed += clip(request-c->target_speed,-dv,dv);
   if(fabs(c->turn_rate)>1e-6) {
     double requested=wrap(c->target_yaw+c->turn_rate*c->dt);
     double lead=wrap(requested-q.yaw);
-    c->target_yaw=fabs(lead)>.16 ? wrap(q.yaw+(lead>0?.16:-.16)) : requested;
+    double max_lead=c->active_model?.35:.16;
+    c->target_yaw=wrap(q.yaw+clip(lead,-max_lead,max_lead));
   }
-  update_derivatives(c,&q);state(c,&q);control(c,&q);update_ground_detection(c,&q);
+  update_derivatives(c,&q);state(c,&q);control(c,&q);
+  if(c->active_model)mj_forward(c->m,c->d);
+  update_ground_detection(c,&q);
+  if(c->active_model)jump_after(c);
   scope_sample(c);update_linkage_visual(c);mj_step(c->m,c->d);
 }
 
 typedef struct {
+  int motors,details,plots;
   HWND hwnd; HDC dc; HGLRC gl; int running, paused, follow, show_contacts;
   int forward, backward, turn_left, turn_right, drag_left, drag_right, last_x, last_y;
   double camera_azimuth, camera_elevation, camera_distance;
   Ctrl* ctrl;
 } Gui;
+static void motor_table(const Ctrl*c,int top,const mjrContext*con) {
+  const char *name[]={"Motor","Wheel","Joint 1","Joint 2","Leg force"};
+  const int widths[]={90,78,78,54};
+  const char *head[]={"Output","Left","Right","Unit"};
+  for(int row=0;row<5;row++) {
+    int x=10;
+    for(int col=0;col<4;col++) {
+      char value[32];
+      const char *label;
+      int saturated=0;
+      if(!row)label=head[col];
+      else if(!col)label=name[row];
+      else if(col==3)label=row==4?"N":"Nm";
+      else {
+        int side=col-1;
+        double v=row==1?c->d->ctrl[c->id.awheel[side]]:
+                 row==4?c->leg_force_cmd[side]:c->joint_nm[side][row-2];
+        saturated=row<4 && fabs(v)>=(row==1?WHEEL_LIMIT:40)-.005;
+        snprintf(value,sizeof value,"%+.2f",v);
+        label=value;
+      }
+      float bg=row?(row%2?.10f:.14f):.20f;
+      mjr_label((mjrRect){x,top-23*(row+1),widths[col]-1,22},mjFONT_NORMAL,label,
+                bg,bg+.04f,bg+.08f,.94f,saturated?1:.90f,saturated?.54f:.97f,saturated?.18f:1,con);
+      x+=widths[col];
+    }
+  }
+}
+
+// Never hide a terminal shared with the caller.
+static HWND own_console(void) {
+  DWORD ids[2];
+  return GetConsoleProcessList(ids,2)==1 && ids[0]==GetCurrentProcessId()?GetConsoleWindow():NULL;
+}
+
 static Gui* g_gui;
 static LRESULT CALLBACK window_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
   if(g_gui && (msg==WM_KEYDOWN || msg==WM_KEYUP)) {
@@ -326,16 +542,55 @@ static LRESULT CALLBACK window_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     if(wp=='A'||wp==VK_NUMPAD4) g_gui->turn_left=down;
     if(wp=='D'||wp==VK_NUMPAD6) g_gui->turn_right=down;
     if(wp=='0'||wp==VK_NUMPAD0) g_gui->ctrl->rear_pose_active=down;
+    if(down && wp=='P' && !(lp&0x40000000) && hil_port!=INVALID_HANDLE_VALUE) {
+      local_preview=!local_preview;
+      if(!local_preview) hil_seq=hybrid_phase=0;
+    }
+    if(down && wp=='H' && !(lp&0x40000000) && hil_port!=INVALID_HANDLE_VALUE) {
+      hybrid=!hybrid;
+      local_preview=0;
+      hil_seq=hybrid_phase=0;
+    }
+    if(down && !(lp&0x40000000)) {
+      if(wp=='M')g_gui->motors=!g_gui->motors;
+      if(wp=='I')g_gui->details=!g_gui->details;
+      if(wp=='G')g_gui->plots=!g_gui->plots;
+      if(wp=='B'){
+        HWND console=own_console();
+        if(console){
+          if(IsWindowVisible(console)) ShowWindow(console,SW_HIDE);
+          else {
+            SetWindowPos(console,NULL,0,0,640,300,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+            ShowWindow(console,SW_SHOWNOACTIVATE);
+          }
+        }
+      }
+    }
     if(down && wp==VK_ESCAPE) g_gui->running=0;
-    if(down && wp==VK_SPACE && !(lp&0x40000000)) g_gui->paused=!g_gui->paused;
-    if(down && wp=='R' && !(lp&0x40000000)) reset(g_gui->ctrl);
+    if(down && wp=='K' && !(lp&0x40000000)) g_gui->paused=!g_gui->paused;
+    if(down && wp=='R' && !(lp&0x40000000)) {
+      set_leg_target(g_gui->ctrl,g_gui->ctrl->drive_leg);
+      reset(g_gui->ctrl);
+    }
     if(down && wp=='F' && !(lp&0x40000000)) g_gui->follow=!g_gui->follow;
     if(down && wp=='V' && !(lp&0x40000000)) g_gui->show_contacts=!g_gui->show_contacts;
     if(down && wp=='C' && !(lp&0x40000000)) {g_gui->camera_azimuth=135;g_gui->camera_elevation=-18;g_gui->camera_distance=2.1;}
-    if(down && wp=='J' && !(lp&0x40000000)) g_gui->ctrl->d->qvel[2]+=1.8;
-    if(down && (wp=='1'||wp==VK_NUMPAD1)) set_leg_target(g_gui->ctrl,.150);
-    if(down && (wp=='2'||wp==VK_NUMPAD2)) set_leg_target(g_gui->ctrl,.270);
-    if(down && (wp=='3'||wp==VK_NUMPAD3)) set_leg_target(g_gui->ctrl,.350);
+    if(down && !(lp&0x40000000)){
+      Ctrl*c=g_gui->ctrl;
+      if(wp=='7' || wp==VK_NUMPAD7){
+        if(c->recovery.stage==REC_IDLE)fall_demo(c,120,0);
+        else recovery_enter(c,REC_DOWN);
+      }
+      if(wp=='9' || wp==VK_NUMPAD9)recover_start(c);
+    }
+    if(g_gui->ctrl->recovery.stage!=REC_IDLE)return 0;
+    if(down && wp=='T' && !(lp&0x40000000)) start_jump(g_gui->ctrl,1);
+    if(down && wp==VK_SPACE && !(lp&0x40000000)) request_jump(g_gui->ctrl);
+    if(down && wp=='J' && !(lp&0x40000000) && g_gui->ctrl->jump.stage==DRIVE)
+      g_gui->ctrl->d->qvel[2]+=1.8;
+    if(down && (wp=='1'||wp==VK_NUMPAD1)) g_gui->ctrl->drive_leg=.140;
+    if(down && (wp=='2'||wp==VK_NUMPAD2)) g_gui->ctrl->drive_leg=.270;
+    if(down && (wp=='3'||wp==VK_NUMPAD3)) g_gui->ctrl->drive_leg=.340;
   }
   if(g_gui && msg==WM_KILLFOCUS) {
     g_gui->forward=g_gui->backward=g_gui->turn_left=g_gui->turn_right=0;
@@ -395,46 +650,133 @@ static void update_support_figure(mjvFigure*f,const Scope*s) {
 }
 static double wall_time(void) { LARGE_INTEGER f,n;QueryPerformanceFrequency(&f);QueryPerformanceCounter(&n);return (double)n.QuadPart/(double)f.QuadPart; }
 static int run_gui(Ctrl*c) {
-  Gui gui={0};gui.running=1;gui.follow=1;gui.camera_azimuth=135;gui.camera_elevation=-18;gui.camera_distance=2.1;gui.ctrl=c;g_gui=&gui;if(!open_window(&gui)){fprintf(stderr,"Could not create the native OpenGL window\n");return 0;}
+  HWND console=own_console();
+  if(console)ShowWindow(console,SW_HIDE);
+  Gui gui={0};gui.motors=gui.plots=1;gui.running=1;gui.follow=1;gui.camera_azimuth=135;gui.camera_elevation=-18;gui.camera_distance=2.1;gui.ctrl=c;g_gui=&gui;if(!open_window(&gui)){fprintf(stderr,"Could not create the native OpenGL window\n");return 0;}
   mjvCamera cam;mjv_defaultCamera(&cam);cam.azimuth=gui.camera_azimuth;cam.elevation=gui.camera_elevation;cam.distance=gui.camera_distance;cam.lookat[0]=c->d->qpos[0];cam.lookat[1]=c->d->qpos[1];cam.lookat[2]=.20;
-  mjvOption opt;mjv_defaultOption(&opt);mjvScene scene;mjv_defaultScene(&scene);mjv_makeScene(c->m,&scene,3000);mjrContext con;mjr_defaultContext(&con);mjr_makeContext(c->m,&con,mjFONTSCALE_150);
+  mjvOption opt;mjv_defaultOption(&opt);mjvScene scene;mjv_defaultScene(&scene);mjv_makeScene(c->m,&scene,3000);mjrContext con;mjr_defaultContext(&con);mjr_makeContext(c->m,&con,mjFONTSCALE_100);
   const char*body[]={"s","ds","yaw","dyaw","pitch","dpitch"};const char*leg[]={"thL","dthL","thR","dthR"};const char*out[]={"TwL","TwR","TbL","TbR"};
   const char*support[]={"Fn est L","Fn est R","Fn contact L","Fn contact R","off 15N","on 22.5N"};
   /* mjvFigure holds mjMAXLINE x mjMAXLINEPNT samples; keep it off the small
      Windows thread stack or opening the GUI immediately raises 0xC00000FD. */
   static mjvFigure fig_body,fig_leg,fig_out,fig_support;
   init_figure(&fig_body,"state x: body",body,6);init_figure(&fig_leg,"state x: legs",leg,4);init_figure(&fig_out,"MPC output u [N m]",out,4);init_figure(&fig_support,"ground support Fn [N]",support,SUPPORT_LINES);
-  double last=wall_time(),acc=0;
-  while(gui.running) { MSG msg;while(PeekMessage(&msg,NULL,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessage(&msg);}double now=wall_time(),frame_dt=clip(now-last,0,.05);acc+=frame_dt;last=now;
-    { int direction=gui.forward-gui.backward; if(direction) c->speed=clip(c->speed+direction*frame_dt,-1,1); else c->speed=0; c->turn_rate=.5*(gui.turn_left-gui.turn_right); }
-    if(!gui.paused){int safety=0;while(acc>=c->dt&&safety++<50){tick(c);acc-=c->dt;}} else acc=0;
+  double last=wall_time(),acc=0,rate_start=last,sim_rate=0; int rate_steps=0;
+  while(gui.running) { MSG msg;while(PeekMessage(&msg,NULL,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessage(&msg);}double now=wall_time(),frame_dt=clip(now-last,0,.1);acc+=frame_dt;last=now;
+    // The existing target_speed slew limiter still applies in simulation time.
+    double sensitivity=(GetKeyState(VK_SHIFT)&0x8000)?.35:1.0;
+    c->speed=2.0*sensitivity*(gui.forward-gui.backward);
+    c->turn_rate=3.0*sensitivity*(gui.turn_left-gui.turn_right);
+
+    if(gui.paused) acc=0;
+    else {
+      acc=fmin(acc,.1);
+      while(acc>=c->dt) {
+        tick(c);
+        ++rate_steps;
+        acc-=c->dt;
+        if(!local_preview && hil_port!=INVALID_HANDLE_VALUE && wall_time()-now>=(hybrid?.035:.012)) break;
+      }
+    }
+    if(now-rate_start>=.5) {
+      sim_rate=rate_steps*c->dt/(now-rate_start);
+      char title[160];
+      snprintf(title,sizeof title,"WheelLeg C -- MuJoCo | %s | Sim %.2fx | target %+.2f m/s | board samples %u",
+               mode_name(),sim_rate,c->target_speed,hil_count);
+      SetWindowTextA(gui.hwnd,title);
+      rate_start=now;
+      rate_steps=0;
+    }
     RECT r;GetClientRect(gui.hwnd,&r);mjrRect full={0,0,r.right-r.left,r.bottom-r.top};cam.azimuth=gui.camera_azimuth;cam.elevation=gui.camera_elevation;cam.distance=gui.camera_distance;if(gui.follow){cam.lookat[0]=c->d->qpos[0];cam.lookat[1]=c->d->qpos[1];}opt.flags[mjVIS_CONTACTFORCE]=gui.show_contacts;mjv_updateScene(c->m,c->d,&opt,NULL,&cam,mjCAT_ALL,&scene);mjr_render(full,&scene,&con);
-    char left[512],right[640];snprintf(left,sizeof(left),"C VMC + explicit MPC\n%s8/5 speed  4/6 turn  1/2/3 leg\nhold 0 compliant hips: %s\nJ airborne test  V contact arrows:%s\nF follow:%s  mouse left rotate  right/wheel zoom\nSpace pause | R reset | C camera | Esc close",gui.paused?"PAUSED\n":"",c->rear_pose_active?"ON (2 Nm)":"off (10 Nm)",gui.show_contacts?"on":"off",gui.follow?"on":"off");snprintf(right,sizeof(right),"t %.2f s  %s\nleg target %.1f mm  F0 %.1f N\nhip limit %.1f Nm\nmotor F L/R %6.1f / %6.1f N\nspring L/R  %6.1f / %6.1f N\nFn est L/R  %6.1f / %6.1f N\nFn raw L/R  %6.1f / %6.1f N\nFn contact  %6.1f / %6.1f N\nleg state   %s / %s\nconfirm     %u / %u ticks\nMPC region %u\nlink L deg F1 %+5.1f F2 %+5.1f R1 %+5.1f R2 %+5.1f",c->d->time,ground_detection_airborne(&c->ground_detector)?"AIRBORNE":"GROUNDED",1000*c->target_len,c->f0,c->rear_pose_active?COMPLIANT_HIP_LIMIT:HIP_LIMIT,c->leg_force_cmd[0],c->leg_force_cmd[1],c->spring_force[0],c->spring_force[1],c->ground[0].fn_filtered_n,c->ground[1].fn_filtered_n,c->ground[0].fn_raw_n,c->ground[1].fn_raw_n,c->contact_fn[0],c->contact_fn[1],c->ground[0].off_ground?"AIR":"ON",c->ground[1].off_ground?"AIR":"ON",c->ground[0].confirm_count,c->ground[1].confirm_count,c->mpc.region,57.2957795*c->visual.angles[0][0],57.2957795*c->visual.angles[0][1],57.2957795*c->visual.angles[0][4],57.2957795*c->visual.angles[0][5]);mjr_overlay(mjFONT_NORMAL,mjGRID_TOPLEFT,full,left,right,&con);
+    char status[256];
+    snprintf(status,sizeof status,"%s%s   %.2f s   %.0f mm   Jump %.0f mm   Peak %.1f Nm\nM motors   I info   G plots   Space jump   T running jump   K pause   7 fall   9 recover",
+             gui.paused?"PAUSED  ":"",c->recovery.stage?recovery_name[c->recovery.stage]:jump_names[c->jump.stage],c->d->time,
+             1000*c->target_len,1000*c->jump.rise,c->jump.peak_tau);
+    if(c->recovery.stage!=REC_IDLE){
+      snprintf(status,sizeof status,"%s%s  %.1f s  Pitch %+.1f deg  Legs %.0f / %.0f mm\n7 abort   9 recover   R reset   K pause",
+               gui.paused?"PAUSED  ":"",c->recovery.pending?"WAIT FOR REST":recovery_name[c->recovery.stage],
+               c->d->time-c->recovery.since,57.29578*full_pitch(c),1000*c->last_len[0],1000*c->last_len[1]);
+    }
+    mjr_overlay(mjFONT_NORMAL,mjGRID_TOPLEFT,full,status,NULL,&con);
+    if(gui.motors)motor_table(c,full.height-52,&con);
+    if(gui.details){
+    char left[512],right[640];snprintf(left,sizeof(left),"C VMC + explicit MPC\n%sW/S speed  A/D turn  Shift fine  1/2/3 leg 140/270/340\nhold 0 compliant hips: %s\nJ airborne test  V contact arrows:%s\nF follow:%s  mouse left rotate  right/wheel zoom\nSpace jump | K pause | R reset | C camera | Esc close",gui.paused?"PAUSED\n":"",c->rear_pose_active?"ON (2 Nm)":"off (10 Nm)",gui.show_contacts?"on":"off",gui.follow?"on":"off");snprintf(right,sizeof(right),"t %.2f s  %s\nleg target %.1f mm  F0 %.1f N\nhip limit %.1f Nm\nmotor F L/R %6.1f / %6.1f N\nspring L/R  %6.1f / %6.1f N\nFn est L/R  %6.1f / %6.1f N\nFn raw L/R  %6.1f / %6.1f N\nFn contact  %6.1f / %6.1f N\nleg state   %s / %s\nconfirm     %u / %u ticks\nMPC region %u\nlink L deg F1 %+5.1f F2 %+5.1f R1 %+5.1f R2 %+5.1f",c->d->time,ground_detection_airborne(&c->ground_detector)?"AIRBORNE":"GROUNDED",1000*c->target_len,c->f0,c->rear_pose_active?COMPLIANT_HIP_LIMIT:HIP_LIMIT,c->leg_force_cmd[0],c->leg_force_cmd[1],c->spring_force[0],c->spring_force[1],c->ground[0].fn_filtered_n,c->ground[1].fn_filtered_n,c->ground[0].fn_raw_n,c->ground[1].fn_raw_n,c->contact_fn[0],c->contact_fn[1],c->ground[0].off_ground?"AIR":"ON",c->ground[1].off_ground?"AIR":"ON",c->ground[0].confirm_count,c->ground[1].confirm_count,c->mpc.region,57.2957795*c->visual.angles[0][0],57.2957795*c->visual.angles[0][1],57.2957795*c->visual.angles[0][4],57.2957795*c->visual.angles[0][5]);
+    snprintf(left+strlen(left),sizeof(left)-strlen(left),"\nSim %.2fx  target %+.2f m/s  turn %+.2f rad/s",sim_rate,c->target_speed,c->turn_rate);
+    if(hil_port!=INVALID_HANDLE_VALUE)
+      snprintf(left+strlen(left),sizeof(left)-strlen(left),"\n%s | H: Hybrid/HIL  P: PC",mode_name());
+    if(!local_preview && hil_count) {
+      size_t len=strlen(left);
+      snprintf(left+len,sizeof(left)-len,"\nHPM6750 MPC %.2f us (avg %.2f us)\nCPU %.2f us  RTT %.2f ms",hil_us,hil_sum_us/hil_count,hil_cycle_us,hil_ms);
+    }
+    snprintf(left+strlen(left),sizeof(left)-strlen(left),
+             "\n%s   COM peak %.0f mm   joint peak %.1f Nm\nDrive leg %.0f mm   Peak Tp %.1f Nm   spring 450 N",
+             jump_names[c->jump.stage],1000*c->jump.rise,c->jump.peak_tau,1000*c->drive_leg,c->jump.peak_tp);
+    mjr_overlay(mjFONT_NORMAL,mjGRID_BOTTOMLEFT,full,left,right,&con);
+    }
+    if(gui.plots){
     { const int body_map[]={0,1,2,3,8,9},leg_map[]={4,5,6,7}; update_state_figure(&fig_body,&c->scope,body_map,6);update_state_figure(&fig_leg,&c->scope,leg_map,4); } update_figure(&fig_out,&c->scope,0,4,1);update_support_figure(&fig_support,&c->scope);
-    int w=full.width/3,h=full.height/4;mjr_figure((mjrRect){full.width-w,3*h,w,h},&fig_body,&con);mjr_figure((mjrRect){full.width-w,2*h,w,h},&fig_leg,&con);mjr_figure((mjrRect){full.width-w,h,w,h},&fig_out,&con);mjr_figure((mjrRect){full.width-w,0,w,h},&fig_support,&con);SwapBuffers(gui.dc);Sleep(1);
+    int w=full.width/3,h=full.height/4;mjr_figure((mjrRect){full.width-w,3*h,w,h},&fig_body,&con);mjr_figure((mjrRect){full.width-w,2*h,w,h},&fig_leg,&con);mjr_figure((mjrRect){full.width-w,h,w,h},&fig_out,&con);mjr_figure((mjrRect){full.width-w,0,w,h},&fig_support,&con);
+    }
+    SwapBuffers(gui.dc);if(gui.paused || hil_port==INVALID_HANDLE_VALUE) Sleep(1);
   }
   mjr_freeContext(&con);mjv_freeScene(&scene);close_window(&gui);g_gui=NULL;return 1;
 }
 int main(int argc,char**argv) {
+  hybrid=argc>=2 && !strcmp(argv[1],"--hybrid");
+  if(hybrid || (argc>=2 && !strcmp(argv[1],"--hil"))) {
+    if(argc<3 || (hybrid && !strcmp(argv[2],"loop")) || !hil_open(argv[2])) {
+      fprintf(stderr,"Usage: --hil COMxx|loop or --hybrid COMxx [--gui] [model.xml ...], open failed\n");
+      return 1;
+    }
+    printf("%s via %s\n",hil_loop?"loop":mode_name(),argv[2]);
+    argc-=2;argv+=2;
+  }
   int gui=(argc>1 && !strcmp(argv[1],"--gui")),base=gui?2:1;
   const char*xml=argc>base?argv[base]:"wheelbipe_lqr.xml";
   double seconds=gui?0:(argc>base+1?atof(argv[base+1]):5);
   double leg=gui?(argc>base+1?atof(argv[base+1]):LEG_NOMINAL):(argc>base+2?atof(argv[base+2]):LEG_NOMINAL);
   double speed=gui?(argc>base+2?atof(argv[base+2]):0):(argc>base+3?atof(argv[base+3]):0);
-  int jump_test=!gui && argc>base+4 && atoi(argv[base+4])!=0;char err[1024]={0};
-  if(!gui && seconds<=0){fprintf(stderr,"Usage: %s [model.xml] [seconds] [leg_m] [speed_mps] [jump_test_0_or_1]\n",argv[0]);return 1;}
+  int jump_test=!gui && argc>base+4 ? atoi(argv[base+4]) : 0;char err[1024]={0};
+  if(!gui && seconds<=0){fprintf(stderr,"Usage: %s [model.xml] [seconds] [leg_m] [speed_mps] [0_normal_1_impulse_2_jump_3_vertical_4_recover] [degrees] [asymmetric]\n",argv[0]);return 1;}
   mjModel*m=mj_loadXML(xml,0,err,sizeof(err));if(!m){fprintf(stderr,"Could not load %s: %s\n",xml,err);return 1;}m->opt.disableflags|=mjDSBL_MIDPHASE;
-  mjData*d=mj_makeData(m);Ctrl c;if(!d||!init(&c,m,d,leg,speed)){fprintf(stderr,"C controller init failed\n");mj_deleteData(d);mj_deleteModel(m);return 1;}
+  int active=gui || jump_test==2 || jump_test==3 || jump_test==4;
+  if(active){
+    Ids id;int body=mj_name2id(m,mjOBJ_BODY,"base_link");
+    if(body<0 || !ids(m,&id)){mj_deleteModel(m);return 1;}
+    m->body_mass[body]+=25-mj_getTotalmass(m);
+    for(int k=0;k<2;k++){
+      m->dof_damping[m->jnt_dofadr[id.slide[k]]]=5;
+      int a=id.aleg[k];
+      m->actuator_ctrlrange[2*a]=-400;m->actuator_ctrlrange[2*a+1]=400;
+    }
+    leg=clip(gui && argc<=base+1?.270:leg,.140,.340);
+  }
+  mjData*d=mj_makeData(m);
+  if(active && d)mj_setConst(m,d);
+  Ctrl c;if(!d||!init(&c,m,d,leg,speed)){fprintf(stderr,"C controller init failed\n");mj_deleteData(d);mj_deleteModel(m);return 1;}
+  c.active_model=active;c.drive_leg=leg;
   if(gui){int ok=run_gui(&c);mj_deleteData(d);mj_deleteModel(m);return ok?0:1;}
   int steps=(int)ceil(seconds/m->opt.timestep),each=(int)fmax(1,floor(.1/m->opt.timestep));
   printf("C VMC + explicit MPC: dt=%.3f ms, leg=%.1f mm, static F0=%.2f N\n",1000*c.dt,1000*c.target_len,c.f0);
   printf("    t       z    pitch   FnEstL   FnEstR  FnTrueL  FnTrueR  offL offR\n");
   int jumped=0;
+  if(jump_test==4)fall_demo(&c,argc>base+5?atof(argv[base+5]):120,argc>base+6 && atoi(argv[base+6]));
   for(int i=0;i<steps;i++){
-    if(jump_test&&!jumped&&d->time>=1.0){d->qvel[2]+=1.8;jumped=1;printf("# upward test impulse at t=%.3f s\n",d->time);}
+    if(jump_test==4 && !jumped && d->time>=1){recover_start(&c);jumped=1;}
+    if((jump_test==2||jump_test==3)&&!jumped&&d->time>=1.0){start_jump(&c,jump_test==3);jumped=1;}
+    if(jump_test==1&&!jumped&&d->time>=1.0){d->qvel[2]+=1.8;jumped=1;printf("# upward test impulse at t=%.3f s\n",d->time);}
     Meas q;measure(&c,&q);tick(&c);
     for(int side=0;side<2;side++)if(c.ground[side].changed)printf("# %s leg -> %s at t=%.3f s, Fn_est=%.2f N, Fn_contact=%.2f N\n",side?"right":"left",c.ground[side].off_ground?"AIR":"GROUND",d->time,c.ground[side].fn_filtered_n,c.contact_fn[side]);
     if(i%each==0)printf("%6.3f %7.3f %+8.4f %8.2f %8.2f %8.2f %8.2f %5d %4d\n",d->time,d->qpos[2],q.pitch,c.ground[0].fn_filtered_n,c.ground[1].fn_filtered_n,c.contact_fn[0],c.contact_fn[1],c.ground[0].off_ground,c.ground[1].off_ground);
   }
-  printf("final: t=%.3f z=%.3f x=%.3f MPC region=%u checks=%u\n",d->time,d->qpos[2],d->qpos[0],c.mpc.region,c.mpc.checks);mj_deleteData(d);mj_deleteModel(m);return 0;
+  int result=0;
+  if(jump_test==4){
+    Meas q;measure(&c,&q);
+    int ok=jumped && c.recovery.stage==REC_IDLE && fabs(full_pitch(&c))<.25 && fabs(q.roll)<.25;
+    for(int k=0;k<2;k++)ok=ok && fabs(q.theta[k])<.25 && fabs(q.len[k]-.15)<.015;
+    printf("Recovery %s: pitch %.2f deg, legs %.1f / %.1f mm\n",ok?"PASS":"FAIL",
+           full_pitch(&c)*57.29578,1000*q.len[0],1000*q.len[1]);
+    if(!ok)result=2;
+  }
+  printf("final: t=%.3f z=%.3f x=%.3f MPC region=%u checks=%u\n",d->time,d->qpos[2],d->qpos[0],c.mpc.region,c.mpc.checks);mj_deleteData(d);mj_deleteModel(m);return result;
 }

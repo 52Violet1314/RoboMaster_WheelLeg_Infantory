@@ -15,6 +15,7 @@ param(
     [string]$Config = "Debug",
     [ValidateSet("flash_xip", "ram")]
     [string]$BuildType = "flash_xip",
+    [switch]$Hil,
     [switch]$Fpu,
     [int]$Jobs = 0,
     [switch]$Verbose
@@ -42,7 +43,10 @@ $env:GNURISCV_TOOLCHAIN_PATH = $Toolchain
 $env:PATH = "$Toolchain\bin;$NinjaDir;$PythonDir;$(Split-Path $CMake -Parent);$env:PATH"
 
 # 编译器/链接器中间文件也放进 build/，避免受系统 %TEMP% 权限影响
-if ($Fpu) { $BuildDir = Join-Path $Root "build_fpu" } else { $BuildDir = Join-Path $Root "build" }
+if ($Hil) {
+    $Fpu = $true
+    $BuildDir = Join-Path $Root "build_hil_$BuildType"
+} elseif ($Fpu) { $BuildDir = Join-Path $Root "build_fpu" } else { $BuildDir = Join-Path $Root "build" }
 $TmpDir   = Join-Path $BuildDir "tmp"
 if (-not (Test-Path $TmpDir)) { New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null }
 $env:TMP  = $TmpDir
@@ -65,7 +69,7 @@ $fpuArg = if ($Fpu) { "-DHPM_FPU=ON" } else { "-DHPM_FPU=OFF" }
 & $CMake -S $Root -B $BuildDir -G Ninja `
     "-DHPM_BUILD_TYPE=$BuildType" `
     "-DCMAKE_BUILD_TYPE=$Config" `
-    $fpuArg
+    "-DMPC_HIL=$($Hil.IsPresent)" $fpuArg
 if ($LASTEXITCODE -ne 0) { throw "cmake 配置失败" }
 
 # ---------------------------------------------------------------------------
@@ -89,5 +93,6 @@ Get-ChildItem $outDir -File -ErrorAction SilentlyContinue |
     ForEach-Object { Write-Host ("    {0,-46} {1,12:N0} bytes" -f $_.Name, $_.Length) }
 
 Write-Host ""
+if ($Hil) { return }
 Write-Host "==> 烧写: .\tools\flash.ps1            (OpenOCD + 板载 DAP)"
 Write-Host "==> 调试: .\tools\debug.ps1            (起 GDB Server，供 CLion/VSCode 连)"

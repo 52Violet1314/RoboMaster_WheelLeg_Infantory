@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>C 实现逐行拆解 · 显式 MPC</title>
+<style>
+:root{
+  --bg:#0b111a; --panel:#121c2a; --panel2:#0f1926; --line:#22303f; --line2:#2d4055;
+  --text:#e7eef7; --muted:#93a6bd; --dim:#6b7f96;
+  --accent:#3ddc97; --blue:#54a8e8; --warn:#e9a15a; --red:#ef6b6b;
+  --mono:ui-monospace,"Cascadia Code",Consolas,"SF Mono",monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:70px}
+body{margin:0;background:var(--bg);color:var(--text);
+  font:16px/1.75 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+a{color:var(--blue);text-decoration:none}
+a:hover{text-decoration:underline}
+code{font-family:var(--mono);font-size:.9em;background:rgba(255,255,255,.05);padding:1px 4px;border-radius:3px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 22px}
+header{padding:54px 0 26px;border-bottom:1px solid var(--line);
+  background:radial-gradient(700px 260px at 12% -10%,rgba(61,220,151,.12),transparent 60%)}
+.eyebrow{font:12px/1.6 var(--mono);letter-spacing:.18em;color:var(--accent);text-transform:uppercase}
+h1{font-size:clamp(26px,3.6vw,38px);line-height:1.25;margin:12px 0 10px;letter-spacing:-.01em}
+.lede{color:#c6d4e4;max-width:70ch;margin:0}
+nav{position:sticky;top:0;z-index:20;background:rgba(11,17,26,.9);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;gap:6px;overflow-x:auto;padding:8px 22px}
+nav a{font-size:13px;color:var(--muted);padding:6px 11px;border-radius:8px;white-space:nowrap}
+nav a.here{background:rgba(61,220,151,.12);color:#c8f5e1}
+nav a:hover{background:rgba(255,255,255,.05);text-decoration:none;color:var(--text)}
+main{padding:8px 0 70px}
+section{padding:38px 0 6px;border-bottom:1px solid rgba(34,48,63,.6);scroll-margin-top:70px}
+section:last-of-type{border-bottom:0}
+h2{font-size:21px;margin:0 0 6px}
+.sec-head{margin-bottom:18px}
+.sec-head p{margin:.2em 0 0;color:var(--muted);font-size:14.5px;max-width:80ch}
+h3{font-size:15.5px;margin:22px 0 8px;color:#cfe0f0}
+
+/* ---------- code ---------- */
+.codepanel{background:#080e15;border:1px solid var(--line);border-radius:12px;overflow:auto;
+  max-height:600px;font:12.5px/1.72 var(--mono)}
+.codepanel .ln{display:flex;padding:0 10px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;border-left:3px solid transparent}
+.codepanel .ln .no{flex:0 0 46px;text-align:right;padding-right:12px;color:#3f5570;user-select:none}
+.codepanel .ln .code{flex:1;color:#c7d7e8;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+.codepanel .ln.on{background:rgba(61,220,151,.09);border-left-color:var(--accent)}
+.codepanel .ln.on .no{color:var(--accent)}
+.cm{color:#5f7a92;font-style:italic}
+.kw{color:#c792ea}
+
+/* ---------- stepper ---------- */
+.split{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(320px,1fr);gap:18px;align-items:start}
+.card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);
+  border-radius:12px;padding:16px 18px}
+.stepnum{font:12px/1 var(--mono);color:var(--accent);letter-spacing:.12em}
+.steptitle{font-size:17px;font-weight:650;margin:6px 0 8px}
+.steptext{font-size:14.2px;color:#c3d1e1;margin:0 0 12px}
+.steptext code{font-size:.88em}
+dl.nums{margin:0;display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13px}
+dl.nums dt{color:var(--dim);white-space:nowrap}
+dl.nums dd{margin:0;font-family:var(--mono);color:#dbe8f6;font-size:12.5px;overflow-wrap:anywhere}
+.btns{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
+button{font:inherit;font-size:13px;cursor:pointer;background:#1a2736;color:#cfe0f0;
+  border:1px solid var(--line2);border-radius:8px;padding:7px 13px}
+button:hover{border-color:var(--accent);color:#fff}
+button:disabled{opacity:.35;cursor:default;border-color:var(--line2)}
+.progress{display:flex;gap:4px;margin-top:12px}
+.progress i{flex:1;height:4px;border-radius:2px;background:#1c2a3a}
+.progress i.on{background:var(--accent)}
+
+/* ---------- region strip ---------- */
+.strip{display:grid;grid-template-columns:repeat(27,1fr);gap:3px;margin-top:14px}
+.strip i{aspect-ratio:1;border-radius:2px;background:#182433;border:1px solid #1f2d3d}
+.strip i.fail{background:#5c2f2f;border-color:#7a3f3f}
+.strip i.cur{background:#8a6a2f;border-color:#c39a4a}
+.strip i.ok{background:#2f7d5c;border-color:#3ddc97}
+.striplabel{display:flex;justify-content:space-between;font-size:11.5px;color:var(--dim);margin-top:6px;font-family:var(--mono)}
+
+/* ---------- tables ---------- */
+table{width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0 18px}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid rgba(34,48,63,.75);vertical-align:top}
+thead th{color:var(--dim);font-weight:500;font-size:12.5px;border-bottom:1px solid var(--line2)}
+tbody tr:nth-child(even){background:rgba(255,255,255,.015)}
+td.m{font-family:var(--mono);font-size:12.5px;white-space:nowrap}
+
+/* ---------- misc ---------- */
+ul{padding-left:22px;margin:.4em 0 1em}
+li{margin:.3em 0}
+.note{color:var(--muted);font-size:13.5px}
+.pill{display:inline-block;font:12px/1.6 var(--mono);padding:1px 8px;border-radius:999px;
+  background:rgba(84,168,232,.12);border:1px solid rgba(84,168,232,.3);color:#a9d3f2}
+.warnbox{border-left:3px solid var(--warn);background:rgba(233,161,90,.07);border-radius:0 10px 10px 0;
+  padding:12px 15px;font-size:14px;color:#e5d3bd}
+footer{padding:30px 0 60px;color:var(--dim);font-size:13px}
+@media (max-width:900px){.split{grid-template-columns:1fr}}
+@media print{nav,.btns,.progress{display:none}body{background:#fff;color:#111}
+  .codepanel{max-height:none;background:#f7f7f7;color:#111}.card{background:#fff}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <div class="eyebrow">embedded_mpc / explicit_mpc.c</div>
+  <h1>C 实现逐行拆解</h1>
+  <p class="lede">84 行控制器，没有矩阵求逆、没有堆、没有迭代。下面用一次真实的控制周期把每一行走一遍：从体检、算 v，到扫区域、验梯度、输出。</p>
+</div></header>
+
+<nav><div class="wrap">
+  <a href="index.html">交互讲解</a>
+  <a href="paper.html">论文推导</a>
+  <a class="here" href="c_impl.html">C 实现</a>
+</div></nav>
+
+<main class="wrap">
+
+<section id="files">
+  <div class="sec-head">
+    <h2>先看三个文件</h2>
+    <p>控制器被拆成“接口 / 逻辑 / 数据”三块。移植时三个一起拷，逻辑一行都不用改。</p>
+  </div>
+  <table>
+    <thead><tr><th>文件</th><th>内容</th><th class="m">大小</th></tr></thead>
+    <tbody>
+      <tr><td><code>explicit_mpc.h</code></td><td>接口 + 上下文（3 个字段）</td><td class="m">32 行</td></tr>
+      <tr><td><code>explicit_mpc.c</code></td><td>全部在线逻辑</td><td class="m">84 行</td></tr>
+      <tr><td><code>mpc_tables.h</code></td><td>纯数据，全部 <code>const</code></td><td class="m">49,233 B</td></tr>
+    </tbody>
+  </table>
+  <h3>表里有什么（也是表里唯一的东西）</h3>
+<div class="codepanel" style="max-height:none"><div class="ln"><span class="no"> </span><span class="code">static const float   mpc_gain[39][4][10];          <span class="cm">/* 39 档 × 4×10     6,240 B */</span></span></div><div class="ln"><span class="no"> </span><span class="code">static const float   mpc_hessian[39][4][4];        <span class="cm">/* 39 档 × 4×4      2,496 B */</span></span></div><div class="ln"><span class="no"> </span><span class="code">static const float   mpc_correction[39][16][4][4]; <span class="cm">/* 39×16×4×4      39,936 B */</span></span></div><div class="ln"><span class="no"> </span><span class="code">static const int8_t  mpc_regions[81][4];           <span class="cm">/* 81 组符号         324 B */</span></span></div><div class="ln"><span class="no"> </span><span class="code">static const uint8_t mpc_free_masks[81];           <span class="cm">/* 81 个掩码          81 B */</span></span></div></div>
+  <p class="note">注意表里<b>没有限幅</b>：<code>lim</code> 是每个周期传进函数的参数。改限幅不用重新生成表。</p>
+</section>
+
+<section id="cycle">
+  <div class="sec-head">
+    <h2>一个 1 ms 周期：跟着代码走一遍</h2>
+    <p>下面用真实状态（ds=0.304、pitch=0.142…）和 lim={7,7,10,10}，点“下一步”逐行走。左边高亮的就是正在执行的行。</p>
+  </div>
+  <div class="split">
+    <div class="codepanel" id="code">
+<div class="ln" id="L1"><span class="no">1</span><span class="code">#include "explicit_mpc.h"</span></div>
+<div class="ln" id="L2"><span class="no">2</span><span class="code">#include "mpc_tables.h"</span></div>
+<div class="ln" id="L3"><span class="no">3</span><span class="code">#include &lt;math.h&gt;</span></div>
+<div class="ln" id="L4"><span class="no">4</span><span class="code">#include &lt;stddef.h&gt;</span></div>
+<div class="ln" id="L5"><span class="no">5</span><span class="code">&nbsp;</span></div>
+<div class="ln" id="L6"><span class="no">6</span><span class="code"><span class="kw">void</span> wheelleg_mpc_init(WheelLegMPC *c) {</span></div>
+<div class="ln" id="L7"><span class="no">7</span><span class="code">    <span class="kw">if</span> (c) { c-&gt;model = 0; c-&gt;region = 0; c-&gt;checks = 0; }</span></div>
+<div class="ln" id="L8"><span class="no">8</span><span class="code">}</span></div>
+<div class="ln" id="L9"><span class="no">9</span><span class="code">&nbsp;</span></div>
+<div class="ln" id="L10"><span class="no">10</span><span class="code"><span class="kw">float</span> wheelleg_mpc_sample_time(<span class="kw">void</span>) { <span class="kw">return</span> MPC_SAMPLE_TIME; }</span></div>
+<div class="ln" id="L11"><span class="no">11</span><span class="code">&nbsp;</span></div>
+<div class="ln" id="L12"><span class="no">12</span><span class="code"><span class="kw">float</span> wheelleg_mpc_model_length(<span class="kw">const</span> WheelLegMPC *c) {</span></div>
+<div class="ln" id="L13"><span class="no">13</span><span class="code">    <span class="kw">return</span> c &amp;&amp; c-&gt;model &lt; MPC_MODEL_COUNT ? mpc_lengths[c-&gt;model] : <span class="kw">NAN</span>;</span></div>
+<div class="ln" id="L14"><span class="no">14</span><span class="code">}</span></div>
+<div class="ln" id="L15"><span class="no">15</span><span class="code">&nbsp;</span></div>
+<div class="ln" id="L16"><span class="no">16</span><span class="code"><span class="kw">int</span> wheelleg_mpc_select_length(WheelLegMPC *c, <span class="kw">float</span> length) {</span></div>
+<div class="ln" id="L17"><span class="no">17</span><span class="code">    <span class="kw">unsigned</span> best = 0;</span></div>
+<div class="ln" id="L18"><span class="no">18</span><span class="code">    <span class="kw">if</span> (!c || !<span class="kw">isfinite</span>(length) || length &lt; mpc_lengths[0]</span></div>
+<div class="ln" id="L19"><span class="no">19</span><span class="code">            || length &gt; mpc_lengths[MPC_MODEL_COUNT - 1]) <span class="kw">return</span> 0;</span></div>
+<div class="ln" id="L20"><span class="no">20</span><span class="code">    <span class="kw">for</span> (<span class="kw">unsigned</span> i = 1; i &lt; MPC_MODEL_COUNT; ++i)</span></div>
+<div class="ln" id="L21"><span class="no">21</span><span class="code">        <span class="kw">if</span> (<span class="kw">fabsf</span>(length - mpc_lengths[i]) &lt; <span class="kw">fabsf</span>(length - mpc_lengths[best])) best = i;</span></div>
+<div class="ln" id="L22"><span class="no">22</span><span class="code">    c-&gt;model = (<span class="kw">uint16_t</span>)best;</span></div>
+<div class="ln" id="L23"><span class="no">23</span><span class="code">    <span class="kw">return</span> 1;</span></div>
+<div class="ln" id="L24"><span class="no">24</span><span class="code">}</span></div>
+<div class="ln" id="L25"><span class="no">25</span><span class="code">&nbsp;</span></div>
+<div class="ln" id="L26"><span class="no">26</span><span class="code"><span class="cm">/* A candidate is an offline affine law. These are its KKT region tests;</span></span></div>
+<div class="ln" id="L27"><span class="no">27</span><span class="code"><span class="cm"> * there is no matrix inversion, active-set update or QP solver here. */</span></span></div>
+<div class="ln" id="L28"><span class="no">28</span><span class="code"><span class="kw">static</span> <span class="kw">int</span> region(<span class="kw">const</span> WheelLegMPC *c, <span class="kw">unsigned</span> r, <span class="kw">const</span> <span class="kw">float</span> v[4],</span></div>
+<div class="ln" id="L29"><span class="no">29</span><span class="code">                  <span class="kw">const</span> <span class="kw">float</span> limit[4], <span class="kw">float</span> u[4]) {</span></div>
+<div class="ln" id="L30"><span class="no">30</span><span class="code">    <span class="kw">const</span> <span class="kw">int8_t</span> *status = mpc_regions[r];</span></div>
+<div class="ln" id="L31"><span class="no">31</span><span class="code">    <span class="kw">const</span> <span class="kw">float</span> (*t)[4] = mpc_correction[c-&gt;model][mpc_free_masks[r]];</span></div>
+<div class="ln" id="L32"><span class="no">32</span><span class="code">    <span class="kw">const</span> <span class="kw">float</span> (*h)[4] = mpc_hessian[c-&gt;model];</span></div>
+<div class="ln" id="L33"><span class="no">33</span><span class="code">    <span class="kw">float</span> delta[4], error[4], gradient[4], scale = 0.0f;</span></div>
+<div class="ln" id="L34"><span class="no">34</span><span class="code">    <span class="kw">for</span> (<span class="kw">unsigned</span> i = 0; i &lt; 4; ++i)</span></div>
+<div class="ln" id="L35"><span class="no">35</span><span class="code">        delta[i] = status[i] ? status[i] * limit[i] - v[i] : 0.0f;</span></div>
+<div class="ln" id="L36"><span class="no">36</span><span class="code">    <span class="kw">for</span> (<span class="kw">unsigned</span> i = 0; i &lt; 4; ++i) {</span></div>
+<div class="ln" id="L37"><span class="no">37</span><span class="code">        u[i] = v[i];</span></div>
+<div class="ln" id="L38"><span class="no">38</span><span class="code">        <span class="kw">for</span> (<span class="kw">unsigned</span> j = 0; j &lt; 4; ++j) u[i] += t[i][j] * delta[j];</span></div>
+<div class="ln" id="L39"><span class="no">39</span><span class="code">        <span class="kw">if</span> (status[i]) u[i] = status[i] * limit[i];</span></div>
+<div class="ln" id="L40"><span class="no">40</span><span class="code">        <span class="kw">if</span> (!<span class="kw">isfinite</span>(u[i]) || <span class="kw">fabsf</span>(u[i]) &gt; limit[i] + 2e-5f) <span class="kw">return</span> 0;</span></div>
+<div class="ln" id="L41"><span class="no">41</span><span class="code">        error[i] = u[i] - v[i];</span></div>
+<div class="ln" id="L42"><span class="no">42</span><span class="code">    }</span></div>
+<div class="ln" id="L43"><span class="no">43</span><span class="code">    <span class="kw">for</span> (<span class="kw">unsigned</span> i = 0; i &lt; 4; ++i) {</span></div>
+<div class="ln" id="L44"><span class="no">44</span><span class="code">        <span class="kw">float</span> row_scale = 0.0f;</span></div>
+<div class="ln" id="L45"><span class="no">45</span><span class="code">        gradient[i] = 0.0f;</span></div>
+<div class="ln" id="L46"><span class="no">46</span><span class="code">        <span class="kw">for</span> (<span class="kw">unsigned</span> j = 0; j &lt; 4; ++j) {</span></div>
+<div class="ln" id="L47"><span class="no">47</span><span class="code">            gradient[i] += h[i][j] * error[j];</span></div>
+<div class="ln" id="L48"><span class="no">48</span><span class="code">            row_scale += <span class="kw">fabsf</span>(h[i][j] * error[j]);</span></div>
+<div class="ln" id="L49"><span class="no">49</span><span class="code">        }</span></div>
+<div class="ln" id="L50"><span class="no">50</span><span class="code">        <span class="kw">if</span> (row_scale &gt; scale) scale = row_scale;</span></div>
+<div class="ln" id="L51"><span class="no">51</span><span class="code">    }</span></div>
+<div class="ln" id="L52"><span class="no">52</span><span class="code">    <span class="kw">for</span> (<span class="kw">unsigned</span> i = 0; i &lt; 4; ++i)</span></div>
+<div class="ln" id="L53"><span class="no">53</span><span class="code">        <span class="kw">if</span> (status[i] * gradient[i] &gt; 2e-5f * (1.0f + scale)) <span class="kw">return</span> 0;</span></div>
+<div class="ln" id="L54"><span class="no">54</span><span class="code">    <span class="kw">for</span> (<span class="kw">unsigned</span> i = 0; i &lt; 4; ++i) {</span></div>
+<div class="ln" id="L55"><span class="no">55</span><span class="code">        <span class="kw">if</span> (u[i] &gt; limit[i]) u[i] = limit[i];</span></div>
+<div class="ln" id="L56"><span class="no">56</span><span class="code">        <span class="kw">if</span> (u[i] &lt; -limit[i]) u[i] = -limit[i];</span></div>
+<div class="ln" id="L57"><span class="no">57</span><span class="code">    }</span></div>
+<div class="ln" id="L58"><span class="no">58</span><span class="code">    <span class="kw">return</span> 1;</span></div>
+<div class="ln" id="L59"><span class="no">59</span><span class="code">}</span></div>
+<div class="ln" id="L60"><span class="no">60</span><span class="code">&nbsp;</span></div>
+<div class="ln" id="L61"><span class="no">61</span><span class="code"><span class="kw">int</span> wheelleg_mpc_evaluate(WheelLegMPC *c, <span class="kw">const</span> <span class="kw">float</span> x[10],</span></div>
+<div class="ln" id="L62"><span class="no">62</span><span class="code">                          <span class="kw">const</span> <span class="kw">float</span> limits[4], <span class="kw">const</span> <span class="kw">float</span> offset[4], <span class="kw">float</span> u[4]) {</span></div>
+<div class="ln" id="L63"><span class="no">63</span><span class="code">    <span class="kw">float</span> desired[4];</span></div>
+<div class="ln" id="L64"><span class="no">64</span><span class="code">    <span class="kw">if</span> (!u) <span class="kw">return</span> 0;</span></div>
+<div class="ln" id="L65"><span class="no">65</span><span class="code">    <span class="kw">for</span> (<span class="kw">unsigned</span> i = 0; i &lt; 4; ++i) u[i] = 0.0f;</span></div>
+<div class="ln" id="L66"><span class="no">66</span><span class="code">    <span class="kw">if</span> (!c || !x || !limits || c-&gt;model &gt;= MPC_MODEL_COUNT || c-&gt;region &gt;= 81) <span class="kw">return</span> 0;</span></div>
+<div class="ln" id="L67"><span class="no">67</span><span class="code">    c-&gt;checks = 0;</span></div>
+<div class="ln" id="L68"><span class="no">68</span><span class="code">    <span class="kw">for</span> (<span class="kw">unsigned</span> j = 0; j &lt; 10; ++j) <span class="kw">if</span> (!<span class="kw">isfinite</span>(x[j])) <span class="kw">return</span> 0;</span></div>
+<div class="ln" id="L69"><span class="no">69</span><span class="code">    <span class="kw">for</span> (<span class="kw">unsigned</span> i = 0; i &lt; 4; ++i) {</span></div>
+<div class="ln" id="L70"><span class="no">70</span><span class="code">        <span class="kw">if</span> (!<span class="kw">isfinite</span>(limits[i]) || limits[i] &lt;= 0 || (offset &amp;&amp; !<span class="kw">isfinite</span>(offset[i]))) <span class="kw">return</span> 0;</span></div>
+<div class="ln" id="L71"><span class="no">71</span><span class="code">        desired[i] = offset ? offset[i] : 0.0f;</span></div>
+<div class="ln" id="L72"><span class="no">72</span><span class="code">        <span class="kw">for</span> (<span class="kw">unsigned</span> j = 0; j &lt; 10; ++j) desired[i] -= mpc_gain[c-&gt;model][i][j] * x[j];</span></div>
+<div class="ln" id="L73"><span class="no">73</span><span class="code">        <span class="kw">if</span> (!<span class="kw">isfinite</span>(desired[i])) <span class="kw">return</span> 0;</span></div>
+<div class="ln" id="L74"><span class="no">74</span><span class="code">    }</span></div>
+<div class="ln" id="L75"><span class="no">75</span><span class="code">    c-&gt;checks = 1;</span></div>
+<div class="ln" id="L76"><span class="no">76</span><span class="code">    <span class="kw">if</span> (region(c, c-&gt;region, desired, limits, u)) <span class="kw">return</span> 1;</span></div>
+<div class="ln" id="L77"><span class="no">77</span><span class="code">    <span class="kw">for</span> (<span class="kw">unsigned</span> r = 0; r &lt; 81; ++r) {</span></div>
+<div class="ln" id="L78"><span class="no">78</span><span class="code">        <span class="kw">if</span> (r == c-&gt;region) continue;</span></div>
+<div class="ln" id="L79"><span class="no">79</span><span class="code">        ++c-&gt;checks;</span></div>
+<div class="ln" id="L80"><span class="no">80</span><span class="code">        <span class="kw">if</span> (region(c, r, desired, limits, u)) { c-&gt;region = (<span class="kw">uint8_t</span>)r; <span class="kw">return</span> 1; }</span></div>
+<div class="ln" id="L81"><span class="no">81</span><span class="code">    }</span></div>
+<div class="ln" id="L82"><span class="no">82</span><span class="code">    <span class="kw">for</span> (<span class="kw">unsigned</span> i = 0; i &lt; 4; ++i) u[i] = 0.0f;</span></div>
+<div class="ln" id="L83"><span class="no">83</span><span class="code">    <span class="kw">return</span> 0;</span></div>
+<div class="ln" id="L84"><span class="no">84</span><span class="code">}</span></div>
+    </div>
+    <div>
+      <div class="card">
+        <div class="stepnum" id="snum">STEP 1 / 6</div>
+        <div class="steptitle" id="stitle"></div>
+        <p class="steptext" id="stext"></p>
+        <dl class="nums" id="snums"></dl>
+        <div class="btns">
+          <button id="prev">← 上一步</button>
+          <button id="next">下一步 →</button>
+          <button id="reset">重播</button>
+        </div>
+        <div class="progress" id="prog"></div>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <div class="stepnum">81 个候选区域</div>
+        <div class="strip" id="strip"></div>
+        <div class="striplabel"><span>红 = 试过但失败　黄 = 正在验　绿 = 命中</span><span id="checks"></span></div>
+        <p class="note" style="margin:10px 0 0">顺序：先试上周期命中的，再按“全自由 → 单饱和 → 双饱和……”扫。稳态下第一个就中，<code>checks = 1</code>。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="lines">
+  <div class="sec-head">
+    <h2>行号对照表</h2>
+    <p>不想记代码细节的话，这一张表就够了。</p>
+  </div>
+  <table>
+    <thead><tr><th class="m">行</th><th>作用</th><th>对应数学</th></tr></thead>
+    <tbody>
+      <tr><td class="m">6–8</td><td><code>init</code>：上下文清零（model / region / checks）</td><td class="m">—</td></tr>
+      <tr><td class="m">16–24</td><td><code>select_length</code>：39 档里线性扫最近的一个</td><td class="m">选最近模型</td></tr>
+      <tr><td class="m">30–32</td><td>取出本条律的 <code>status</code>、<code>T</code>、<code>H</code></td><td class="m">活跃集、T_FA、H</td></tr>
+      <tr><td class="m">34–35</td><td>算缺口 δ（饱和通道 = 边界 − 期望，其余为 0）</td><td class="m">δ_A = σL − v_A</td></tr>
+      <tr><td class="m">36–40</td><td><code>u = v + T·δ</code>，饱和通道钉死，自由量验界</td><td class="m">u = v + T_FA·δ</td></tr>
+      <tr><td class="m">43–53</td><td>算梯度 <code>H(u−v)</code>，检查 σ·g ≤ 0</td><td class="m">KKT 充分条件</td></tr>
+      <tr><td class="m">54–57</td><td>最后再 clip 一次（浮点保护）</td><td class="m">|u| ≤ L</td></tr>
+      <tr><td class="m">61–70</td><td><code>evaluate</code> 入口体检，失败先清零</td><td class="m">—</td></tr>
+      <tr><td class="m">71–74</td><td>算 v = offset − gain·x</td><td class="m">v = −Kx</td></tr>
+      <tr><td class="m">75–76</td><td>先试上周期区域（热启动）</td><td class="m">—</td></tr>
+      <tr><td class="m">77–81</td><td>否则按顺序扫 81 条</td><td class="m">分段仿射枚举</td></tr>
+      <tr><td class="m">82–84</td><td>全失败：清零 + 返回 0</td><td class="m">—</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="call">
+  <div class="sec-head">
+    <h2>仿真里怎么调它</h2>
+    <p><code>c_sim/wheelleg_sim.c</code> 的 <code>control()</code>：拼 lim/offset、调一次、再把结果映射到执行器。</p>
+  </div>
+<div class="codepanel" style="max-height:none">
+<div class="ln" id="L255"><span class="no">255</span><span class="code"><span class="kw">static</span> <span class="kw">void</span> control(Ctrl*c,<span class="kw">const</span> Meas*q) {</span></div>
+<div class="ln" id="L256"><span class="no">256</span><span class="code">  double hip_limit=c-&gt;rear_pose_active?COMPLIANT_HIP_LIMIT:HIP_LIMIT;</span></div>
+<div class="ln" id="L257"><span class="no">257</span><span class="code">  <span class="kw">float</span> lim[4]={WHEEL_LIMIT,WHEEL_LIMIT,(<span class="kw">float</span>)hip_limit,(<span class="kw">float</span>)hip_limit}, off[4]; mjtNum* v=c-&gt;d-&gt;ctrl;</span></div>
+<div class="ln" id="L258"><span class="no">258</span><span class="code">  c-&gt;pos_i=clip(c-&gt;pos_i+c-&gt;x[0]*c-&gt;dt,-1,1); off[0]=off[1]=.6f*(<span class="kw">float</span>)c-&gt;pos_i; off[2]=off[3]=0;</span></div>
+<div class="ln" id="L259"><span class="no">259</span><span class="code">  <span class="kw">if</span>(!wheelleg_mpc_evaluate(&amp;c-&gt;mpc,c-&gt;x,lim,off,c-&gt;u)) memset(c-&gt;u,0,<span class="kw">sizeof</span>(c-&gt;u));</span></div>
+<div class="ln" id="L260"><span class="no">260</span><span class="code">  <span class="kw">for</span>(<span class="kw">int</span> k=0;k&lt;2;k++) { v[c-&gt;id.awheel[k]]=c-&gt;u[k]; v[c-&gt;id.ahip[k]]=c-&gt;u[k+2]+c-&gt;u[k]; }</span></div>
+<div class="ln" id="L261"><span class="no">261</span><span class="code">  double ac=pid(&amp;c-&gt;anti,0,q-&gt;theta[0]-q-&gt;theta[1],c-&gt;dt); v[c-&gt;id.ahip[0]]-=ac; v[c-&gt;id.ahip[1]]+=ac;</span></div>
+<div class="ln" id="L262"><span class="no">262</span><span class="code">  <span class="kw">for</span>(<span class="kw">int</span> k=0;k&lt;2;k++) {</span></div>
+<div class="ln" id="L263"><span class="no">263</span><span class="code">    double desired_total=c-&gt;f0+pid(&amp;c-&gt;length_pid[k],c-&gt;target_len,q-&gt;len[k],c-&gt;dt);</span></div>
+<div class="ln" id="L264"><span class="no">264</span><span class="code">    double compensation=leg_spring_compensation(q-&gt;len[k]);</span></div>
+<div class="ln" id="L265"><span class="no">265</span><span class="code">    c-&gt;spring_force[k]=-compensation;</span></div>
+<div class="ln" id="L266"><span class="no">266</span><span class="code">    c-&gt;leg_force_cmd[k]=clip(desired_total+compensation,-FORCE_LIMIT,FORCE_LIMIT);</span></div>
+<div class="ln" id="L267"><span class="no">267</span><span class="code">    v[c-&gt;id.aleg[k]]=c-&gt;leg_force_cmd[k];</span></div>
+<div class="ln" id="L268"><span class="no">268</span><span class="code">    c-&gt;d-&gt;qfrc_applied[c-&gt;m-&gt;jnt_dofadr[c-&gt;id.slide[k]]]=c-&gt;spring_force[k];</span></div>
+<div class="ln" id="L269"><span class="no">269</span><span class="code">    v[c-&gt;id.awheel[k]]=clip(v[c-&gt;id.awheel[k]],-WHEEL_LIMIT,WHEEL_LIMIT);</span></div>
+<div class="ln" id="L270"><span class="no">270</span><span class="code">    v[c-&gt;id.ahip[k]]=clip(v[c-&gt;id.ahip[k]],-hip_limit,hip_limit);</span></div>
+<div class="ln" id="L271"><span class="no">271</span><span class="code"><span class="cm">    /* The wheel motor reacts on the leg through the hip.  Therefore the</span></span></div>
+<div class="ln" id="L272"><span class="no">272</span><span class="code">       virtual pitch torque actually delivered after the final actuator clamp</span></div>
+<div class="ln" id="L273"><span class="no">273</span><span class="code">       is hip_motor - wheel_motor. */</span></div>
+<div class="ln" id="L274"><span class="no">274</span><span class="code">    c-&gt;tp_cmd[k]=v[c-&gt;id.ahip[k]]-v[c-&gt;id.awheel[k]];</span></div>
+<div class="ln" id="L275"><span class="no">275</span><span class="code">  }</span></div>
+</div>
+  <ul style="margin-top:14px">
+    <li><b>第 257 行</b>：<code>lim</code> 在那里组装——<code>hip_limit</code> 会随“按住 0”在 10 和 2 之间切换，这正是上一节说的“限幅是运行时参数”。</li>
+    <li><b>第 258 行</b>：位置积分写进 <code>off[0..1]</code>，只加在轮上；这是唯一和其他控制环耦合的地方。</li>
+    <li><b>第 259 行</b>：失败就整组清零——不在这一层做“部分保留”。</li>
+    <li><b>第 260 行</b>：<code>hip = Tp + Tw</code>，轮反作用前馈；<b>第 274 行</b>再把实际交付的 <code>Tp = hip − wheel</code> 算回去给离地检测。</li>
+  </ul>
+</section>
+
+<section id="absent">
+  <div class="sec-head">
+    <h2>这 84 行里“没有”的东西</h2>
+    <p>性能不是靠优化写出来的，是靠把这些东西搬到离线。</p>
+  </div>
+  <table>
+    <thead><tr><th>一般实现里有</th><th>这里有吗</th><th>为什么</th></tr></thead>
+    <tbody>
+      <tr><td>矩阵求逆</td><td>没有</td><td>T_FA 在电脑上算好（39×16 个 4×4）</td></tr>
+      <tr><td>QP 迭代求解</td><td>没有</td><td>81 条候选取一条，判据是 4 次比较</td></tr>
+      <tr><td>动态内存</td><td>没有</td><td>全是定长数组，表是 <code>const</code></td></tr>
+      <tr><td>中断/阻塞</td><td>没有</td><td>纯计算，最坏路径可数</td></tr>
+      <tr><td>全局状态</td><td>4 字节</td><td><code>model / region / checks</code></td></tr>
+    </tbody>
+  </table>
+  <div class="warnbox">唯一的“隐藏成本”是 Flash 取指：49 KB 的表随机访问，如果放在 XIP Flash 上，缓存未命中的停顿可能比计算还长。放 SRAM 就没事。</div>
+</section>
+
+<section id="port">
+  <div class="sec-head">
+    <h2>移植清单</h2>
+  </div>
+  <ul>
+    <li>拷 <code>explicit_mpc.c</code> 到 <code>APP/src/</code>，两个 <code>.h</code> 到 <code>APP/inc/</code>（工程用 GLOB 收源文件，重跑 configure 即可）。</li>
+    <li>上电调一次 <code>wheelleg_mpc_init()</code> + <code>wheelleg_mpc_select_length()</code>。</li>
+    <li>每个周期拼 10 维状态、传真实 <code>lim</code> 和 <code>offset</code>、检查返回值。</li>
+    <li>返回 0 时回退 LQR 或清零，<b>不要下发未校验的力矩</b>。</li>
+    <li>表可以放 SRAM；用 <code>-O2</code> 以上；上板后用 <code>mcycle</code> 测最坏值，同时记录 <code>checks</code> 的分布。</li>
+  </ul>
+  <p class="note">状态顺序与符号见 <a href="paper.html#sec2">论文 §2</a>；限幅与运行时参数的关系见 <a href="paper.html#sec5-6">§5.6 表 5</a>；81 个区域的来历见 <a href="index.html#explicit">交互页第 4 节</a>。</p>
+</section>
+
+</main>
+
+<footer><div class="wrap">
+  源码：<a href="../../MuJoCo_WheeledLeg/embedded_mpc/explicit_mpc.c">embedded_mpc/explicit_mpc.c</a>　
+  仿真：<a href="../../MuJoCo_WheeledLeg/c_sim/wheelleg_sim.c">c_sim/wheelleg_sim.c</a>　
+  本页无外部依赖，可离线打开或打印。
+</div></footer>
+
+<script>
+var STEPS = [{"n": 1, "title": "① 体检：不合格就地返回", "ranges": [[61, 70]], "text": "四个指针非空、<code>model &lt; 39</code>、<code>region &lt; 81</code>、十个状态全有限、四个限幅都 &gt; 0。任何一条不满足就 <code>return 0</code>，并且在此之前已经把 <code>u</code> 清零了——调用方永远拿不到脏数据。", "nums": [["x[10]", "0, .304, .151, 0, .079, 0, .079, 0, .142, 0"], ["lim[4]", "7, 7, 10, 10"], ["model", "1（150 mm 档）"], ["region", "0（上电初值）"]], "tried": [], "current": null, "found": null, "checks": ""}, {"n": 2, "title": "② 算期望值 v（40 次乘加）", "ranges": [[71, 74]], "text": "4 路 × 10 个状态的一次矩阵乘。<code>offset</code> 是给位置积分、转向差动留的注入点，这里全 0。这一步就是论文里的 <code>v = −Kx</code>：没有限幅时“想去哪”。", "nums": [["v = −Kx", "[9.2669, 5.8378, 8.3612, 1.3395]"]], "tried": [], "current": null, "found": null, "checks": ""}, {"n": 3, "title": "③ 先试上周期命中的区域", "ranges": [[75, 76], [28, 41]], "text": "上电时 <code>region = 0</code>，也就是“全自由”那条律（T = 0）。算出来的 u 就等于 v，但第 40 行的边界检查立刻拦下：<code>u[0] = 9.267 &gt; 7 + 2e-5</code>，返回 0。<code>checks</code> 变成 1。", "nums": [["status", "[0, 0, 0, 0]"], ["δ", "[0, 0, 0, 0]"], ["u", "= v = [9.267, 5.838, 8.361, 1.34]"], ["检查结果", "第 40 行：bound 失败"]], "tried": [0], "current": null, "found": null, "checks": "checks = 1"}, {"n": 4, "title": "④ 按顺序扫，落到 #8", "ranges": [[77, 81]], "text": "r = 1…7 全部死在同一条边界检查上（各自都有某个通道越界）。到 r = 8，status 变成 <code>[+1, 0, 0, 0]</code>——只假设“左轮顶到上限”，其余三路自由。", "nums": [["region", "#8"], ["status", "[+1, 0, 0, 0]"], ["free_mask", "14"], ["checks", "9"]], "tried": [0, 1, 2, 3, 4, 5, 6, 7], "current": 8, "found": null, "checks": "checks = 9"}, {"n": 5, "title": "⑤ 套仿射律，再验梯度", "ranges": [[34, 53]], "text": "δ[0] = 7 − 9.2669 = −2.2669；<code>u = v + T·δ</code>，左髋被这条律从 8.36 拖到 6.535。梯度 <code>H(u−v)</code> 只有第 0 个分量非零且为负，意思是“左轮还想更大，但已经被钉住”——这正是最优点的特征。<code>status·g ≤ tol</code> 通过。", "nums": [["δ", "[−2.2669, 0, 0, 0]"], ["T[2]（髋左那行）", "[0.8055, 0, 0, 0]"], ["u", "[7.0000, 6.0182, 6.5353, 1.1788]"], ["g = H(u−v)", "[−2.0822, 0, 0, 0]"], ["判据", "−2.08 ≤ 6.9e−5 ✓"]], "tried": [0, 1, 2, 3, 4, 5, 6, 7], "current": 8, "found": 8, "checks": "checks = 9"}, {"n": 6, "title": "⑥ 输出、记忆、返回", "ranges": [[80, 84]], "text": "把 <code>region</code> 记成 8，返回 1。下一个 1 ms 周期直接从 #8 开始试，<code>checks</code> 就是 1。如果 81 条全失败，走 82–83 行：u 清零、返回 0，由调用方回退。", "nums": [["u", "[7.0000, 6.0182, 6.5353, 1.1788]"], ["region", "8"], ["checks", "9（首次）→ 1（之后）"]], "tried": [0, 1, 2, 3, 4, 5, 6, 7, 8], "current": null, "found": 8, "checks": "checks = 9（之后 1）"}];
+var LINES = document.querySelectorAll('#code .ln');
+var strip = document.getElementById('strip');
+var cur = 0;
+
+for (var i = 0; i < 81; i++) strip.appendChild(document.createElement('i'));
+
+function paintStrip(s) {
+  var cells = strip.children;
+  for (var i = 0; i < 81; i++) cells[i].className = '';
+  (s.tried || []).forEach(function (i) { cells[i].className = 'fail'; });
+  if (s.current !== null && s.current !== undefined) cells[s.current].className = 'cur';
+  if (s.found !== null && s.found !== undefined) cells[s.found].className = 'ok';
+  document.getElementById('checks').textContent = s.checks || '';
+}
+
+function render() {
+  var s = STEPS[cur];
+  document.getElementById('snum').textContent = 'STEP ' + s.n + ' / ' + STEPS.length;
+  document.getElementById('stitle').textContent = s.title;
+  document.getElementById('stext').innerHTML = s.text;
+  var dl = document.getElementById('snums');
+  dl.innerHTML = '';
+  s.nums.forEach(function (kv) {
+    var dt = document.createElement('dt'); dt.textContent = kv[0];
+    var dd = document.createElement('dd'); dd.textContent = kv[1];
+    dl.appendChild(dt); dl.appendChild(dd);
+  });
+  LINES.forEach(function (el) { el.classList.remove('on'); });
+  var first = null;
+  s.ranges.forEach(function (r) {
+    for (var i = r[0]; i <= r[1]; i++) {
+      var el = document.getElementById('L' + i);
+      if (el) { el.classList.add('on'); if (!first) first = el; }
+    }
+  });
+  if (first) {
+    var box = document.getElementById('code');
+    box.scrollTop = Math.max(0, first.offsetTop - box.clientHeight / 2);
+  }
+  var prog = document.getElementById('prog');
+  prog.innerHTML = '';
+  for (var k = 0; k < STEPS.length; k++) {
+    var d = document.createElement('i');
+    if (k <= cur) d.className = 'on';
+    prog.appendChild(d);
+  }
+  document.getElementById('prev').disabled = cur === 0;
+  document.getElementById('next').disabled = cur === STEPS.length - 1;
+  paintStrip(s);
+}
+
+document.getElementById('prev').onclick = function () { if (cur > 0) { cur--; render(); } };
+document.getElementById('next').onclick = function () { if (cur < STEPS.length - 1) { cur++; render(); } };
+document.getElementById('reset').onclick = function () { cur = 0; render(); };
+render();
+</script>
+</body>
+</html>

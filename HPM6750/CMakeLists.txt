@@ -1,4 +1,4 @@
-﻿# =============================================================================
+# =============================================================================
 # RoboMaster 轮腿步兵 —— HPM6750 主控固件
 #
 #   MCU   : HPM6750IVM1（双 RISC-V，816MHz）
@@ -43,7 +43,10 @@ list(APPEND CMAKE_PROGRAM_PATH
 # ---------------------------------------------------------------------------
 # 1. 组件开关（必须在 find_package 之前）
 # ---------------------------------------------------------------------------
-set(CONFIG_FREERTOS 1)
+option(MPC_HIL "UART only MuJoCo controller" OFF)
+if(NOT MPC_HIL)
+    set(CONFIG_FREERTOS 1)
+endif()
 
 # ---------------------------------------------------------------------------
 # 2. 构建类型
@@ -169,6 +172,13 @@ sdk_inc("${HPM_PROJECT_ROOT}/../Common")
 # 6. 源文件
 # ---------------------------------------------------------------------------
 # 入口 / RTOS / 状态 / 日志 / 命令行
+
+if(MPC_HIL)
+    set(MPC_DIR "${HPM_PROJECT_ROOT}/../MuJoCo_WheeledLeg/embedded_mpc")
+    sdk_inc("${MPC_DIR}")
+    sdk_app_src(app/hil_main.c)
+    sdk_app_src("${MPC_DIR}/explicit_mpc.c")
+else()
 sdk_app_src(app/app_main.c)
 sdk_app_src(app/app_rtos.c)
 sdk_app_src(app/app_state.c)
@@ -207,6 +217,7 @@ foreach(src ${BSP_SOURCES})
     sdk_app_src(${src})
 endforeach()
 
+endif() # MPC_HIL
 # 数学库：VMC 的 sinf/cosf/atan2f/sqrtf 来自 newlib libm（SDK 默认只链 libc/libgcc）
 # 不能用 CMSIS-DSP：那是 ARM 的预编译库，RISC-V 上不可用。
 target_link_libraries(app PRIVATE m)
