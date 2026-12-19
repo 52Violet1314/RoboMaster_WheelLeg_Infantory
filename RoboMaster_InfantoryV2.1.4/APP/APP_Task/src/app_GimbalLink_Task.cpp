@@ -1,9 +1,7 @@
 #include "app_GimbalLink_Task.h"
 #include "app_Task.hpp"
 #include "bsp_fdcan.h"
-#include "bsp_UART.h"
-
-#include <cstdio>
+#include "Log.h"
 
 #ifndef GIMBAL_LINK_REMOTE_DIAGNOSTICS
 #define GIMBAL_LINK_REMOTE_DIAGNOSTICS 1
@@ -112,21 +110,10 @@ void app_GimbalLink_Task(void *pvParameters) {
 #if GIMBAL_LINK_REMOTE_DIAGNOSTICS
             if (now - last_print_tick >= pdMS_TO_TICKS(500)) {
                 last_print_tick = now;
-                char line[192];
-                const int length = std::snprintf(line, sizeof(line),
-                    "REMOTE ch9_raw=%d ch9=%d pos=%u seen=%u timeout=%u total=%u vision=%u tx_result=%u data=%02X %02X %02X %02X %02X %02X %02X %02X\r\n",
-                    static_cast<int>(remote.autoaim_switch_channel) + 1024,
-                    static_cast<int>(remote.autoaim_switch_channel),
-                    static_cast<unsigned>(remote.autoaim_switch_position), remote_received ? 1U : 0U,
-                    static_cast<unsigned>(remote_data_timeout_flag), enabled ? 1U : 0U,
-                    remote.autoaim_requested != 0U ? 1U : 0U, static_cast<unsigned>(send_result),
-                    static_cast<unsigned>(data[0]), static_cast<unsigned>(data[1]),
-                    static_cast<unsigned>(data[2]), static_cast<unsigned>(data[3]),
-                    static_cast<unsigned>(data[4]), static_cast<unsigned>(data[5]),
-                    static_cast<unsigned>(data[6]), static_cast<unsigned>(data[7]));
-                if (length > 0 && static_cast<size_t>(length) < sizeof(line)) {
-                    (void)uart_try_print(line, static_cast<uint16_t>(length));
-                }
+                Log_GimbalLinkRemoteDiag(&remote, remote_received ? 1U : 0U,
+                                         enabled ? 1U : 0U,
+                                         (remote.autoaim_requested != 0U) ? 1U : 0U,
+                                         send_result, data);
             }
 #endif
         }

@@ -5,7 +5,11 @@
 #include <stdint.h>
 #include "cmsis_os2.h"
 #include "Refree.h" /* 键鼠原始按键常量；仅 ModeTask 解释其业务含义。 */
-#include "Pid.h"    /* Pitch 本体最大速度，供所有输入来源统一映射。 */
+#include "Pid.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif    /* Pitch 本体最大速度，供所有输入来源统一映射。 */
 
 /* ModeTask 是遥控、图传键鼠、视觉三个原始控制来源的唯一消费者，因此这三项
  * 超时阈值只定义在此处。生产模块仅在一帧通过协议校验时更新各自 update_tick。
@@ -81,4 +85,7 @@ typedef struct {
 /* ModeTask -> 云台执行任务的最新统一命令邮箱。 */
 extern osMessageQueueId_t Gimbal_Control_QueueHandle;
 
+#ifdef __cplusplus
+}
+#endif
 #endif

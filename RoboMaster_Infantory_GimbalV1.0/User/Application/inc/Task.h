@@ -2,6 +2,10 @@
 #define USER_APPLICATION_TASK_H
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* 正常 Pitch PID、ESO 和 MIT 控制帧均为 1 ms。下列 3 ms 节拍只用于
  * 摩擦轮命令及 Pitch 异常/恢复期间的零扭矩安全帧，避免恢复流量过密。 */
 #define TASK_IMU_PERIOD_MS      (1U)
@@ -70,4 +74,8 @@ uint32_t Task_GetModeFaultFlags(void);
 uint32_t Task_GetImuFaultFlags(void);
 void Task_GetImuLinkDiagnostic(Input_Link_Diagnostic_t *diagnostic);
 void Task_GetModeInputDiagnostic(Input_Link_Diagnostic_t *diagnostic);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

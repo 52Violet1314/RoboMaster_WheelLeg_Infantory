@@ -1,6 +1,6 @@
 #include "app_main.hpp"
 #include "app_motor.h"
-#include "bsp_UART.h"
+#include "Log.h"
 #include "bsp_fdcan.h"
 #include "fdcan.h"
 #include "stm32h7xx_hal.h"
@@ -9,8 +9,8 @@
 #include "app_motor.h"
 
 void app_main(void) {
-  /* 初始化 UART DMA 打印信号量，避免任务启动后 uart_print() 没有发送完成同步。 */
-  bsp_UART_Init();
+  /* 初始化串口日志（DMA 打印同步与 stdio 输出）。 */
+  Log_Init();
   // Task_Init 必须在 bsp_can_init 之前调用：确保任务和通信对象已创建。
   // 在 FDCAN 中断使能前已创建，避免 ISR 中访问 NULL 句柄触发 configASSERT 死循环
   Task_Init();

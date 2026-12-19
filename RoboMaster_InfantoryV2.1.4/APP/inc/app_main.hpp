@@ -18,7 +18,6 @@ extern "C" {
 #endif
 
 void app_main(void);
-void uart_print(const char *fmt, ...);
 
 #ifdef __cplusplus
 }

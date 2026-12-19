@@ -2,6 +2,10 @@
 #define USER_BSP_RING_BUFFER_H
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define REMOTE_SBUS_FRAME_SIZE 25U
 #define REMOTE_SBUS_BUFFER_SIZE 250U
 #define REFEREE_RING_BUFFER_SIZE 2048U
@@ -64,4 +68,8 @@ void Vision_RingBuffer_Init(Vision_RingBuffer_t *rb);
 uint16_t Vision_RingBuffer_WriteFromISR(Vision_RingBuffer_t *rb, const uint8_t *data, uint16_t length);
 /** 从任务上下文读取一个视觉链路字节。 */
 uint8_t Vision_RingBuffer_ReadByte(Vision_RingBuffer_t *rb, uint8_t *value);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

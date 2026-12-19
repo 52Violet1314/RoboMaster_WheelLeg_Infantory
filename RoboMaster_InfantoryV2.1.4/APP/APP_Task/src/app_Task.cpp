@@ -14,7 +14,7 @@
 #include "queue.h"
 #include "semphr.h"
 #include "task.h"
-#include "bsp_UART.h"
+#include "Log.h"
 #include "POWER.h"
 #include "Hipnuv_hi14.h"
 #include <cstdint>

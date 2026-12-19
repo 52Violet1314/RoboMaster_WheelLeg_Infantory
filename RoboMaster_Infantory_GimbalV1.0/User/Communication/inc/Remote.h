@@ -4,6 +4,10 @@
 #include "cmsis_os2.h"
 #include "Ring_Buffer.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define REMOTE_SBUS_HEAD 0x0FU
 #define REMOTE_SBUS_END  0x00U
 #define REMOTE_CHANNEL_COUNT 16U
@@ -42,8 +46,13 @@ typedef struct {
 typedef struct {
   Remote_Data_t data;
 } Remote_Mode_Input_t;
+#ifdef __cplusplus
+static_assert(sizeof(Remote_Mode_Input_t) == 80U,
+              "Mode_Remote_Queue element size must remain 80 bytes");
+#else
 _Static_assert(sizeof(Remote_Mode_Input_t) == 80U,
                "Mode_Remote_Queue element size must remain 80 bytes");
+#endif
 
 void Remote_Init(void);
 void Remote_Process(void);
@@ -51,4 +60,8 @@ void Remote_Sbus_Parse(void);
 /** UART5 DMA 中断入口；只将原始字节追加到本模块私有缓冲。 */
 void Remote_RxDmaEvent(const uint8_t *data, uint16_t size);
 extern osMessageQueueId_t Mode_Remote_QueueHandle;
+
+#ifdef __cplusplus
+}
+#endif
 #endif

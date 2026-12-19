@@ -4,6 +4,10 @@
 #include "Interrupt.h"
 #include "cmsis_os2.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* IMU 任务自身判定姿态数据新鲜度的阈值。 */
 #define IMU_TASK_SAMPLE_TIMEOUT_MS (1000U)
 
@@ -61,4 +65,8 @@ typedef struct
 extern osMessageQueueId_t IMU_QueueHandle;
 /* 云台 pitch 专用队列: Imu_Task -> Gimbal_Task (只含 rad/rad/s, 满则覆盖最新) */
 extern osMessageQueueId_t Gimbal_Imu_QueueHandle;
+
+#ifdef __cplusplus
+}
+#endif
 #endif

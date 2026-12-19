@@ -1,11 +1,5 @@
 #include "bsp_UART.h"
-#include <stdarg.h>
-#include <stdint.h>
-#include <stdio.h>
 #include <string.h>
-#include "FreeRTOS.h"
-#include "semphr.h"
-#include "usart.h"
 
 // 全局变量定义
 SBUS_Data_t SBUS_Data;
@@ -224,83 +218,4 @@ uint8_t SBUS_Frame_Parse_From_Buffer(RingBuffer_t *rb, SBUS_Data_t *sbus_data)
   
   rb->frame_count++;
   return 1;  // 解析成功
-}
-
-// DMA 发送完成信号量（在 bsp_UART_Init 中创建，初始为 available）
-static SemaphoreHandle_t uart_dma_done = NULL;
-
-// DMA 双缓冲（放在 SRAM4/RAM_D1，DTCM DMA 不可达）
-static char uart_dma_buf[2][UART_BUFFER_SIZE]
-    __attribute__((aligned(32), section(".sram4")));
-static uint8_t uart_dma_buf_idx = 0;
-
-void bsp_UART_Init(void) {
-  uart_dma_done = xSemaphoreCreateBinary();
-  xSemaphoreGive(uart_dma_done);  // 初始状态：可用
-}
-
-// DMA 发送完成回调（在 USART1_IRQHandler → UART_EndTransmit_IT 中调用）
-void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart) {
-  if (huart->Instance == USART1 && uart_dma_done != NULL) {
-    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-    xSemaphoreGiveFromISR(uart_dma_done, &xHigherPriorityTaskWoken);
-    portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
-  }
-}
-
-// UART打印函数（DMA 方式 + 双缓冲 + 信号量同步）
-// H7 DMA TX 流程：DMA TC 中断搬运完 → UART TC 中断发完最后一字节 → 回调
-void uart_print(const char *fmt, ...) {
-
-  // 等待上一次 DMA 传输完成（调度器启动前 sem=NULL，跳过）
-  if (uart_dma_done != NULL) {
-    xSemaphoreTake(uart_dma_done, pdMS_TO_TICKS(20));
-  }
-
-  uart_dma_buf_idx ^= 1;
-  char *buf = uart_dma_buf[uart_dma_buf_idx];
-
-  va_list args;
-  va_start(args, fmt);
-  int len = vsnprintf(buf, UART_BUFFER_SIZE, fmt, args);
-  va_end(args);
-
-  if (len > 0) {
-    // DCache 写回：H7 DMA 读物理 RAM，需确保缓存已刷新
-    SCB_CleanDCache_by_Addr((uint32_t *)buf, (len + 31) & ~31);
-    HAL_UART_Transmit_DMA(&huart1, (uint8_t *)buf, len);
-  }
-}
-
-int uart_try_print(const char *data, uint16_t len) {
-  if (data == NULL || len == 0U || len >= UART_BUFFER_SIZE || uart_dma_done == NULL)
-    return 0;
-  if (xSemaphoreTake(uart_dma_done, 0) != pdTRUE) return 0;
-  uart_dma_buf_idx ^= 1;
-  char *buf = uart_dma_buf[uart_dma_buf_idx];
-  memcpy(buf, data, len);
-  SCB_CleanDCache_by_Addr((uint32_t *)buf, (len + 31U) & ~31U);
-  if (HAL_UART_Transmit_DMA(&huart1, (uint8_t *)buf, len) != HAL_OK) {
-    xSemaphoreGive(uart_dma_done);
-    return 0;
-  }
-  return 1;
-}
-
-// 阻塞式打印：轮询 HAL_UART_Transmit，不依赖 DMA / RTOS 原语
-// 适用场景：调度器启动前、临界区、断言失败后
-// 注意：不要在 ISR 中调用 —— 轮询会长时间占用 CPU
-#define BLOCKING_PRINT_BUF_SIZE 256
-void uart_print_blocking(const char *fmt, ...) {
-  char buf[BLOCKING_PRINT_BUF_SIZE];
-
-  va_list args;
-  va_start(args, fmt);
-  int len = vsnprintf(buf, sizeof(buf), fmt, args);
-  va_end(args);
-
-  if (len <= 0) return;
-  if ((size_t)len >= sizeof(buf)) len = (int)(sizeof(buf) - 1);
-
-  HAL_UART_Transmit(&huart1, (uint8_t *)buf, (uint16_t)len, HAL_MAX_DELAY);
 }

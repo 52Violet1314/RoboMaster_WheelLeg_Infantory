@@ -4,6 +4,10 @@
 #include "Ring_Buffer.h"
 #include "cmsis_os2.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* V1.7.0 图传链路中本步兵接收的标准 UART 命令。 */
 #define REFEREE_VTM_CMD_CUSTOM_CONTROLLER 0x0302U /* 自定义控制器通过图传发送给机器人的命令 ID。 */
 #define REFEREE_VTM_CMD_KEYBOARD_MOUSE    0x0304U /* 官方键鼠遥控命令 ID。 */
@@ -72,8 +76,13 @@ typedef struct {
   uint8_t data[REFEREE_VTM_CUSTOM_DATA_MAX_LEN];
   uint8_t padding[2];
 } Referee_Event_t;
+#ifdef __cplusplus
+static_assert(sizeof(Referee_Event_t) == 40U,
+              "Referee_Data_Queue item size must remain 40 bytes");
+#else
 _Static_assert(sizeof(Referee_Event_t) == 40U,
                "Referee_Data_Queue item size must remain 40 bytes");
+#endif
 
 /*
  * 轮腿步兵当前需要的图传输入快照，包含三层互不覆盖的数据：
@@ -104,8 +113,13 @@ typedef struct {
   Referee_VtmCustomRx_t custom_controller; /* 0x0302，自定义控制器 -> 机器人 */
   Referee_VtmStats_t stats;
 } Referee_VtmInput_t;
+#ifdef __cplusplus
+static_assert(sizeof(Referee_VtmInput_t) == 108U,
+              "Mode_Referee_Queue element size must remain 108 bytes");
+#else
 _Static_assert(sizeof(Referee_VtmInput_t) == 108U,
                "Mode_Referee_Queue element size must remain 108 bytes");
+#endif
 
 /** @brief 初始化图传软件缓存并启动 UART7 Receive-to-Idle DMA。
  * 不解析业务含义，不发布任何控制指令。 */
@@ -130,4 +144,8 @@ void Refree_UART7_DmaRxEvent(const uint8_t *data, uint16_t size);
 /** 按先进先出顺序获取下一条自定义控制器事件。 */
 osStatus_t Refree_GetEvent(Referee_Event_t *out, uint32_t timeout_ms);
 extern osMessageQueueId_t Mode_Referee_QueueHandle;
+
+#ifdef __cplusplus
+}
+#endif
 #endif

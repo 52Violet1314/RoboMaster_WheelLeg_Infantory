@@ -4,6 +4,10 @@
 #include "cmsis_os2.h"
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* 电机控制帧标准 ID（ESC_ID）。 */
 #define DM_MOTOR_PITCH_ID      0x003U
 #define DM_MOTOR_LEFT_ID       0x001U
@@ -214,4 +218,8 @@ uint8_t DM_Motor_Speed_Control(DM_Motor_t *motor, float velocity_rad_s);
 uint8_t DM_Motor_MIT_Control(DM_Motor_t *motor, float kp, float kd,
                              float position_rad, float velocity_rad_s,
                              float torque_nm);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

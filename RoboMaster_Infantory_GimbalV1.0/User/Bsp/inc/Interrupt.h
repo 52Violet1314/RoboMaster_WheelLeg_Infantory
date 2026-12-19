@@ -3,6 +3,11 @@
 #include <stdint.h>
 #include "main.h"
 #include "fdcan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define IMU_DMA_BUFFER_SIZE 164U
 #define REFEREE_UART7_DMA_BUFFER_SIZE 512U
 #define VISION_USART10_DMA_BUFFER_SIZE 256U
@@ -65,4 +70,8 @@ uint32_t Communication_UartGetRecoveryFlags(void);
 /** 临时读取 FDCAN1 接收诊断快照；仅可由 DebugTask 在任务上下文调用。
  * @note 电机调试完成后可删除。 */
 void Fdcan_GetRxDiagnostic(Fdcan_Rx_Diagnostic_t *diagnostic);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

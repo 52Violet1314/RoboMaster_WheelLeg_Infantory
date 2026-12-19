@@ -2,7 +2,6 @@
 #define __BSP_UART_H__
 #include <stdint.h>
 #include "stm32h7xx_hal.h"  // 包含HAL基础定义
-#define UART_BUFFER_SIZE 512
 #define SBUS_HEAD 0X0F
 #define SBUS_END 0X00
 #define SBUS_FRAME_SIZE 25
@@ -57,15 +56,6 @@ void RingBuffer_Clear(RingBuffer_t *rb);
 void SBUS_RingBuffer_Init(void);
 void SBUS_Data_Input(RingBuffer_t *rb, uint8_t *data, uint16_t len);
 uint8_t SBUS_Frame_Parse_From_Buffer(RingBuffer_t *rb, SBUS_Data_t *sbus_data);
-
-// UART utility functions
-void bsp_UART_Init(void);
-void uart_print(const char *fmt, ...);
-/* 调试数据非阻塞发送；忙时返回 0。 */
-int uart_try_print(const char *data, uint16_t len);
-
-// 阻塞式打印：轮询 HAL_UART_Transmit，不依赖 DMA/RTOS，适合调度器启动前和临界区
-void uart_print_blocking(const char *fmt, ...);
 
 #ifdef __cplusplus
 }

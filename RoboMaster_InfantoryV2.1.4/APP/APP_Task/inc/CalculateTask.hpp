@@ -8,5 +8,4 @@
 
 void CaculateTask(void *pvParameters);
 float angle_to_rad(float degrees);
-void IMU_Data_Print(Classic_Data_t *pClassicData);
 #endif

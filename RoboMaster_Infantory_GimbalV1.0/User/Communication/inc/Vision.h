@@ -3,6 +3,10 @@
 #include <stdint.h>
 #include "cmsis_os2.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /** 小电脑发给云台主控的 14 字节控制数据。
  * 线协议中的 yaw/pitch 必须为 IEEE754 little-endian rad，严禁在消费者重复换算。 */
 typedef struct __attribute__((packed)) {
@@ -50,4 +54,7 @@ void Vision_RxDmaEvent(const uint8_t *data, uint16_t size);
 uint8_t Vision_SendGimbalToVision(const GimbalToVision_t *status);
 extern osMessageQueueId_t Mode_Vision_QueueHandle;
 
+#ifdef __cplusplus
+}
+#endif
 #endif

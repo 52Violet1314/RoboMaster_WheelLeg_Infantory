@@ -58,13 +58,15 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     User/Communication/src/Fric.c
     User/Bsp/src/Can_Filter.c
     User/Bsp/src/Ring_Buffer.c
+    User/Bsp/src/Log.c
+    User/Bsp/src/Log_Weak.c
     User/Bsp/src/Interrupt.c
     User/Application/src/Task_Debug.c
     User/Application/src/Task_Imu.c
     User/Application/src/Task_Input.c
     User/Application/src/Task_Can.c
-    User/Application/src/Task_Mode.c
-    User/Application/src/Task_Gimbal.c
+    User/Application/src/Task_Mode.cpp
+    User/Application/src/Task_Gimbal.cpp
 )
 
 # Add include paths
