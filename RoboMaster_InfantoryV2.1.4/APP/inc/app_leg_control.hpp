@@ -40,10 +40,11 @@
 #define LEG_SWING_PID_OUTPUT_SIGN          -1.0f
 
 /* 腿长旋钮映射、气弹簧补偿、roll 差分和腿长 PID 的统一入口。
+ * 普通基础目标最高330mm，台阶模式可用340mm；roll单腿行程仍为150~340mm。
  * 摆腿输入为地面系目标腿角，本模块按各侧反馈计算最短角误差。 */
 void LegControl_Init(void);
 void LegControl_Update(Classic_Data_t *pClassicData, float dt,
-                       bool stand_up, bool leg_pid_enabled, bool lqr_enabled, bool airborne,
+                       bool stand_up, bool leg_pid_enabled, bool lqr_enabled, bool airborne, bool step_height_mode,
                        int16_t leg_knob_channel, bool override_leg_target,
                        float override_leg_target_m, bool force_min_leg_target,
                        bool override_left_length, float left_length_target_m, bool step_length_pid,

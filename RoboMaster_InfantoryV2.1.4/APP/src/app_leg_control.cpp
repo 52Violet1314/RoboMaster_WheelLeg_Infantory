@@ -67,7 +67,7 @@ void LegControl_Init(void) {
 }
 
 void LegControl_Update(Classic_Data_t *pClassicData, float dt,
-                       bool stand_up, bool leg_pid_enabled, bool lqr_enabled, bool airborne,
+                       bool stand_up, bool leg_pid_enabled, bool lqr_enabled, bool airborne, bool step_height_mode,
                        int16_t leg_knob_channel, bool override_leg_target,
                        float override_leg_target_m, bool force_min_leg_target,
                        bool override_left_length, float left_length_target_m, bool step_length_pid,
@@ -137,6 +137,10 @@ void LegControl_Update(Classic_Data_t *pClassicData, float dt,
     }
     if (override_leg_target) leg_knob_target_m = override_leg_target_m;
     leg_knob_target_m += leg_target_offset_m;
+    // 旋钮标尺不变，只限基础平均目标；roll单腿仍可使用340mm行程。
+    if (!LEG_CONTROL_TEST_MODE && !force_min_leg_target && !step_height_mode) {
+        leg_knob_target_m = fminf(leg_knob_target_m, 0.330f);
+    }
     if (stand_up && !LEG_CONTROL_TEST_MODE && !force_min_leg_target) {
         leg_knob_target_m = fminf(fmaxf(leg_knob_target_m, leg_knob_stand_min_m),
                                   leg_knob_stand_max_m);
