@@ -1,0 +1,36 @@
+# 野火 HPM6750 开发板（BTB 核心板 + 底板）板级描述
+#
+# 依据：
+#   [野火] HPM6750核心板-开发板规格书_20230621.pdf
+#   野火_HPM6750IVM2_BTB核心板_20221102.pdf
+#   野火_HPM6750IVM1-BTB底板_20230308.pdf（Sheet 3/6/7/8/9/10/12）
+#
+# 核心板：HPM6750IVM1（BGA196），32MB QSPI NOR + 32MB 16bit SDRAM
+# 底板  ：2 路 RMII + LAN8720、1 路 CAN(TJA1042)、1 路 RS485(MAX3485)、
+#         2 路 RS232(MAX3232)、RGB LCD + GT911 触摸(I2C0)、WM8960(I2C3)、
+#         TF 卡、USB0/USB1、2x23P IO 扩展排针(SPI2 等)
+
+board:
+    soc: HPM6750
+    device: HPM6750xVMx
+    openocd-soc: hpm6750-dual-core
+    openocd-probe: cmsis_dap
+
+    on-board-ram:
+      type: sdram
+      size: 32M
+      width: 16bit
+
+    on-board-flash:
+      type: qspi-nor-flash
+      size: 32M
+
+    feature:
+      - board_enet_phy
+      - board_enet_dual_phy
+      - board_sdram
+      - board_sdcard
+
+    excluded_samples:
+      - samples/multicore/erpc/erpc_motor
+      - samples/opener/motor

@@ -1,0 +1,35 @@
+{
+    "cmake.configureOnOpen": false,
+    "cmake.useCMakePresets": "always",
+    "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+    "C_Cpp.intelliSenseEngine": "default",
+    "files.encoding": "utf8",
+    "files.associations": {
+        "*.h": "c",
+        "*.c": "c"
+    },
+    "search.exclude": {
+        "build/**": true,
+        "tools/toolchain/**": true,
+        "tools/cmake/**": true,
+        "tools/python3/**": true,
+        "hpm_sdk_localized_for_hpm6750/**": true
+    },
+    "files.exclude": {
+        "tools/toolchain": true,
+        "tools/cmake": true,
+        "tools/python3": true,
+        "tools/openocd": true
+    },
+    "cmake.configureEnvironment": {
+        "TMP": "${workspaceFolder}/build/tmp",
+        "TEMP": "${workspaceFolder}/build/tmp"
+    },
+    "cmake.buildEnvironment": {
+        "TMP": "${workspaceFolder}/build/tmp",
+        "TEMP": "${workspaceFolder}/build/tmp"
+    },
+    "terminal.integrated.env.windows": {
+        "GNURISCV_TOOLCHAIN_PATH": "${workspaceFolder}\\tools\\toolchain\\rv32imac_zicsr_zifencei_multilib_b_ext-win"
+    }
+}

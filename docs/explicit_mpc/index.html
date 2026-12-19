@@ -1,0 +1,1390 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>显式 MPC 讲解 · 轮腿平衡控制器</title>
+<style>
+:root{
+  --bg:#0b111a; --bg2:#0d1521; --panel:#121c2a; --panel2:#0f1926;
+  --line:#22303f; --line2:#2d4055;
+  --text:#e7eef7; --muted:#93a6bd; --dim:#6b7f96;
+  --accent:#3ddc97; --blue:#54a8e8; --warn:#e9a15a; --red:#ef6b6b;
+  --mono:ui-monospace,"Cascadia Code",Consolas,"SF Mono",Menlo,monospace;
+  --radius:14px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:64px}
+body{
+  margin:0;background:var(--bg);color:var(--text);
+  font:16px/1.78 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+a{color:var(--blue);text-decoration:none}
+a:hover{text-decoration:underline}
+code{font-family:var(--mono);font-size:.9em}
+.wrap{max-width:1120px;margin:0 auto;padding:0 22px}
+
+/* ---------- hero ---------- */
+.hero{
+  position:relative;overflow:hidden;padding:66px 0 34px;
+  background:
+    radial-gradient(900px 340px at 15% -10%,rgba(61,220,151,.13),transparent 60%),
+    radial-gradient(760px 300px at 88% 0%,rgba(84,168,232,.12),transparent 62%),
+    linear-gradient(180deg,#0c1420,#0b111a 70%);
+  border-bottom:1px solid var(--line);
+}
+.eyebrow{font-family:var(--mono);font-size:12.5px;letter-spacing:.14em;color:var(--accent);text-transform:uppercase}
+h1{font-size:clamp(30px,4.3vw,44px);line-height:1.18;letter-spacing:-.02em;margin:14px 0 12px;font-weight:650}
+h1 small{display:block;font-size:.44em;font-weight:400;color:var(--muted);letter-spacing:0;margin-top:12px;line-height:1.6}
+.lede{max-width:62ch;color:#c6d4e4;font-size:17px;margin:0 0 26px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:26px 0 8px}
+.stat{background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.01));border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.stat b{display:block;font-size:22px;font-family:var(--mono);color:var(--text);line-height:1.3}
+.stat span{font-size:12.5px;color:var(--muted)}
+.badge{display:inline-flex;align-items:center;gap:8px;margin-top:14px;font-size:12.5px;color:var(--muted);
+  border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-family:var(--mono)}
+.badge.ok{color:#9fe8c6;border-color:rgba(61,220,151,.35);background:rgba(61,220,151,.07)}
+.badge.bad{color:#ffb3b3;border-color:rgba(239,107,107,.4);background:rgba(239,107,107,.08)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)}
+
+/* ---------- nav ---------- */
+nav{position:sticky;top:0;z-index:30;background:rgba(11,17,26,.88);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;gap:6px;overflow-x:auto;padding:8px 22px;scrollbar-width:none}
+nav .wrap::-webkit-scrollbar{display:none}
+nav a{flex:0 0 auto;font-size:13px;color:var(--muted);padding:6px 11px;border-radius:8px;white-space:nowrap}
+nav a:hover{background:rgba(255,255,255,.05);color:var(--text);text-decoration:none}
+
+/* ---------- sections ---------- */
+main{padding:10px 0 60px}
+section{padding:44px 0 8px;border-bottom:1px solid rgba(34,48,63,.55)}
+section:last-of-type{border-bottom:0}
+.sec-head{display:flex;gap:16px;align-items:baseline;margin-bottom:8px}
+.num{font-family:var(--mono);font-size:12px;color:var(--accent);letter-spacing:.1em;flex:0 0 auto;padding-top:6px}
+h2{font-size:clamp(21px,2.5vw,26px);line-height:1.35;margin:0;letter-spacing:-.01em;font-weight:620}
+.sec-head p{margin:6px 0 0;color:var(--muted);max-width:74ch}
+.sec-body{margin:18px 0 34px}
+p{margin:.7em 0}
+.muted{color:var(--muted)}
+.small{font-size:13.5px;color:var(--muted)}
+kbd{font-family:var(--mono);font-size:12px;background:#1a2635;border:1px solid var(--line2);border-bottom-width:2px;border-radius:5px;padding:1px 6px}
+
+.card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:var(--radius);padding:20px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.split{display:grid;grid-template-columns:minmax(0,1fr) 372px;gap:20px;align-items:start}
+
+/* ---------- three cards ---------- */
+.tri h3{margin:0 0 4px;font-size:16px;display:flex;align-items:center;gap:8px}
+.tri .tag{font-family:var(--mono);font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid var(--line2);color:var(--muted)}
+.tri p{margin:.5em 0 0;font-size:14.5px;color:#c3d1e1}
+.tri .eq{font-family:var(--mono);font-size:15px;color:var(--text);background:#0b1420;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:10px 0;display:block;overflow-x:auto}
+.tri.bad h3{color:var(--warn)}
+.tri.good h3{color:var(--accent)}
+
+/* ---------- controls ---------- */
+.controls{display:flex;flex-direction:column;gap:14px}
+.ctl label{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-bottom:4px}
+.ctl label b{color:var(--text);font-family:var(--mono);font-weight:500}
+input[type=range]{width:100%;-webkit-appearance:none;appearance:none;height:22px;background:transparent;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:4px;background:#22303f;border-radius:2px}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:15px;height:15px;margin-top:-5.5px;border-radius:50%;background:var(--accent);border:2px solid #0b111a;box-shadow:0 0 0 1px rgba(61,220,151,.5)}
+input[type=range]::-moz-range-track{height:4px;background:#22303f;border-radius:2px}
+input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;background:var(--accent);border:2px solid #0b111a}
+.btns{display:flex;flex-wrap:wrap;gap:7px}
+button{font:inherit;font-size:13px;cursor:pointer;background:#1a2736;color:#cfe0f0;border:1px solid var(--line2);border-radius:8px;padding:7px 11px;transition:.15s}
+button:hover{border-color:var(--accent);color:#fff}
+button[aria-pressed=true]{background:rgba(61,220,151,.14);border-color:rgba(61,220,151,.5);color:#c8f5e1}
+
+/* ---------- canvas ---------- */
+.canvas-wrap{position:relative;width:100%;border-radius:12px;overflow:hidden;background:#0a1018;border:1px solid var(--line)}
+.canvas-wrap canvas{display:block;width:100%;height:100%}
+#wrapA{aspect-ratio:1.12}
+#wrapB{aspect-ratio:1.42}
+
+/* ---------- readout tables ---------- */
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{text-align:right;padding:6px 8px;border-bottom:1px solid rgba(34,48,63,.7)}
+th:first-child,td:first-child{text-align:left}
+thead th{font-weight:500;color:var(--dim);font-size:12px;letter-spacing:.03em}
+td.m{font-family:var(--mono)}
+tr:last-child td{border-bottom:0}
+.chip{display:inline-block;font-size:11.5px;padding:1px 7px;border-radius:999px;font-family:var(--mono);white-space:nowrap}
+.chip.on{background:rgba(239,107,107,.16);color:#ffb0b0;border:1px solid rgba(239,107,107,.35)}
+.chip.off{background:rgba(61,220,151,.1);color:#9fe8c6;border:1px solid rgba(61,220,151,.25)}
+
+/* ---------- H heatmap ---------- */
+.hgrid{display:grid;grid-template-columns:56px repeat(4,1fr);gap:4px;font-family:var(--mono);font-size:13px}
+.hgrid .hd{display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:12px}
+.hcell{position:relative;border:1px solid var(--line);border-radius:7px;padding:9px 4px;text-align:center;cursor:pointer;transition:.12s;background:#0d1622;color:#cfe0f0}
+.hcell:hover,.hcell.sel{border-color:var(--accent);color:#fff;z-index:2}
+.hcell.diag{font-weight:600}
+.hcell small{display:block;font-size:10px;color:var(--dim);font-family:system-ui,sans-serif}
+.explain{margin-top:14px;background:#0b1420;border:1px solid var(--line);border-radius:10px;padding:13px 15px;font-size:14px;min-height:86px;color:#c9d8e8}
+.explain b{color:var(--text)}
+.formula{font-family:var(--mono);font-size:13.5px;background:#0b1420;border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow-x:auto;color:#d6e6f5}
+.formula em{color:var(--accent);font-style:normal}
+.formula .c{color:var(--dim)}
+
+/* ---------- region map extras ---------- */
+.legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.lg{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#c3d1e1;background:#0d1622;border:1px solid var(--line);border-radius:999px;padding:3px 9px}
+.lg i{width:10px;height:10px;border-radius:3px;display:inline-block}
+.tip{position:absolute;pointer-events:none;background:rgba(9,15,23,.94);border:1px solid var(--line2);border-radius:8px;padding:7px 10px;font-size:12px;font-family:var(--mono);color:#dbe8f6;transform:translate(-50%,-135%);white-space:nowrap;opacity:0;transition:opacity .1s;z-index:5}
+.tip.show{opacity:1}
+
+/* ---------- flow ---------- */
+.flow{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.col h3{margin:0 0 10px;font-size:15px;color:var(--muted);font-weight:500;letter-spacing:.04em}
+.step{display:flex;gap:10px;padding:9px 12px;background:#0d1622;border:1px solid var(--line);border-radius:9px;margin-bottom:7px;font-size:13.5px;align-items:flex-start}
+.step i{font-family:var(--mono);font-size:11px;color:var(--accent);font-style:normal;flex:0 0 16px;padding-top:2px}
+.step b{font-weight:600}
+.step .why{color:var(--muted);display:block;font-size:12.5px}
+.col.off .step{border-left:2px solid rgba(84,168,232,.55)}
+.col.on .step{border-left:2px solid rgba(61,220,151,.6)}
+.timebar{display:flex;height:26px;border-radius:6px;overflow:hidden;border:1px solid var(--line);margin-top:10px;font-size:10.5px;font-family:var(--mono)}
+.timebar div{display:flex;align-items:center;justify-content:center;color:#0b111a;white-space:nowrap;overflow:hidden}
+.timebar .s1{flex:1;background:#54a8e8}.timebar .s2{flex:1;background:#3ddc97}
+.timebar .s3{flex:3;background:#8fe0b8}.timebar .s4{flex:1.2;background:#e9a15a}
+.timebar .s5{flex:.8;background:#ef9b8f}
+
+/* ---------- code ---------- */
+details{background:#0a1119;border:1px solid var(--line);border-radius:10px;margin-bottom:10px;overflow:hidden}
+summary{cursor:pointer;padding:11px 14px;font-size:13.5px;color:#cfe0f0;list-style:none;display:flex;align-items:center;gap:9px}
+summary::-webkit-details-marker{display:none}
+summary::before{content:"▸";color:var(--dim);font-size:11px;transition:.15s}
+details[open] summary::before{transform:rotate(90deg)}
+summary span{font-family:var(--mono);font-size:11.5px;color:var(--dim);margin-left:auto}
+pre{margin:0;padding:14px 16px;overflow-x:auto;font-family:var(--mono);font-size:12.6px;line-height:1.65;color:#c7d7e8;border-top:1px solid var(--line);background:#080e15}
+pre .cm{color:#5f7a92;font-style:italic}
+pre .nu{color:#e9a15a}
+pre .kw{color:#c792ea}
+
+/* ---------- misc ---------- */
+.cards4{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.kv{background:#0d1622;border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.kv b{display:block;font-family:var(--mono);font-size:19px;color:var(--text);line-height:1.3}
+.kv span{font-size:12px;color:var(--muted)}
+.pill{display:inline-block;font-family:var(--mono);font-size:12px;padding:2px 8px;border-radius:999px;background:rgba(84,168,232,.12);border:1px solid rgba(84,168,232,.3);color:#a9d3f2}
+.warnbox{border-left:3px solid var(--warn);background:rgba(233,161,90,.07);border-radius:0 10px 10px 0;padding:12px 15px;font-size:14px;color:#e5d3bd}
+.okbox{border-left:3px solid var(--accent);background:rgba(61,220,151,.06);border-radius:0 10px 10px 0;padding:12px 15px;font-size:14px;color:#c6e7d8}
+footer{padding:34px 0 60px;color:var(--dim);font-size:13px}
+footer h3{font-size:14px;color:var(--muted);font-weight:500;margin:0 0 8px}
+.filelist{display:grid;grid-template-columns:1fr 1fr;gap:6px 18px;font-family:var(--mono);font-size:12.5px}
+.filelist a{color:#a9c6e2}
+.filelist span{color:var(--dim);font-family:system-ui,sans-serif;font-size:12px}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+
+@media (max-width:920px){
+  .split{grid-template-columns:1fr}
+  .grid3,.grid2,.cards4{grid-template-columns:1fr 1fr}
+  .flow{grid-template-columns:1fr}
+  .stats{grid-template-columns:1fr 1fr}
+  .filelist{grid-template-columns:1fr}
+}
+@media (max-width:560px){
+  .grid3,.grid2,.cards4,.stats{grid-template-columns:1fr}
+  #wrapA{aspect-ratio:.92}
+}
+@media print{
+  nav,.btns,.badge{display:none}
+  body{background:#fff;color:#111}
+  .card,.kv,.step{background:#f6f8fa;border-color:#dde3ea}
+  .sec-head p,.muted,.small{color:#555}
+  section{page-break-inside:avoid}
+}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="eyebrow">MuJoCo_WheeledLeg / embedded_mpc</div>
+    <h1>显式 MPC：把 81 种情况提前算完
+      <small>一个 10 状态、4 输入的轮腿平衡控制器。在线每 1 ms 只有查表和 4×4 乘加 —— 没有 QP 求解器，也没有矩阵求逆。</small>
+    </h1>
+    <p class="lede">本页所有数字都来自仓库里的 <code>mpc_tables</code>：你拖动的状态会真的跑一遍那份 81 区域的控制律，页面加载时还会和 Python 参考实现做 20 组自检。</p>
+    <div class="stats">
+      <div class="stat"><b>3⁴ = 81</b><span>离线算好的区域</span></div>
+      <div class="stat"><b>16</b><span>个 4×4 修正矩阵</span></div>
+      <div class="stat"><b>49 KB</b><span>系数（39 档腿长）</span></div>
+      <div class="stat"><b>0</b><span>次在线迭代求解</span></div>
+    </div>
+    <div class="badge" id="selfcheck"><span class="dot"></span><span>数据自检中…</span></div>
+  </div>
+</header>
+
+<nav><div class="wrap">
+  <a href="#what">① 它是什么</a>
+  <a href="#qp">② 一个 QP</a>
+  <a href="#h">③ H 在干嘛</a>
+  <a href="#explicit">④ 显式 = 分区</a>
+  <a href="#flow">⑤ 离线 / 在线</a>
+  <a href="#code">⑥ 代码</a>
+  <a href="#deploy">⑦ 部署</a>
+  <a href="#verify">⑧ 验证</a>
+</div></nav>
+
+<main class="wrap">
+
+<!-- ============================================================ 1 -->
+<section id="what">
+  <div class="sec-head">
+    <div class="num">01</div>
+    <div>
+      <h2>先分清三种东西：LQR、在线 MPC、显式 MPC</h2>
+      <p>三者在没有输入顶到限幅时都是线性反馈（各用自己那份增益）；差别只在撞到边界的那一刻。</p>
+    </div>
+  </div>
+  <div class="sec-body">
+    <div class="grid3 tri">
+      <div class="card bad">
+        <h3>LQR <span class="tag">一次矩阵乘</span></h3>
+        <code class="eq">u = −K·x</code>
+        <p>离线解一次 Riccati，在线永远线性。<b>它不知道 ±7 N·m 这回事</b>；你事后裁剪，闭环就不再是你设计时那个闭环。</p>
+      </div>
+      <div class="card">
+        <h3>在线 MPC <span class="tag">每周期解 QP</span></h3>
+        <code class="eq">min ½uᵀHu+fᵀu<br>s.t. |u| ≤ L</code>
+        <p>把限幅写进优化里，每 1 ms 迭代求解。<b>最坏耗时不确定</b>，还要带一个求解器和它的代码体积。</p>
+      </div>
+      <div class="card good">
+        <h3>显式 MPC <span class="tag">离线解完，在线查表</span></h3>
+        <code class="eq">u = v + T<sub>FA</sub>·(u<sub>A</sub> − v<sub>A</sub>)<br>v = −K̂·x</code>
+        <p>把 QP 的解提前写成状态的分段仿射函数。<b>在线只是“落在哪个区域 + 一次乘加”</b>，时间确定、无堆、无迭代。</p>
+      </div>
+    </div>
+
+    <div class="grid2" style="margin-top:16px">
+      <div class="card">
+        <h3 style="margin:0 0 6px;font-size:15px">为什么叫“显式”</h3>
+        <p class="small" style="margin:0">因为控制律被写成了<b>显式表达式</b>（closed-form / piecewise affine），而不是“调用一个求解器”。
+        它和“显示”没有关系，和“隐式求解”相对。数学上它和在线 QP 给出同一个最优解 —— 只是把计算搬到了离线。</p>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 6px;font-size:15px">这套控制器管什么、不管什么</h3>
+        <p class="small" style="margin:0">只管 <b>10 维平衡状态 → 4 路力矩</b>：左右轮 + 左右髋。腿长 PID、气弹簧、roll 差动、防劈腿、跳跃、倒地自起仍由原来的状态机负责。
+        它也不含状态硬约束和终端不变集，所以<b>不是</b>“全局稳定”的证明。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 2 -->
+<section id="qp">
+  <div class="sec-head">
+    <div class="num">02</div>
+    <div>
+      <h2>一个控制周期里，那个 QP 到底在解什么</h2>
+      <p>拖动状态，让无约束最优 <b style="color:#cfe0f0">v</b> 跑出限幅盒子。橙叉是逐轴裁剪停的地方，红点才是真正的最优解 —— 它们不重合。</p>
+    </div>
+  </div>
+  <div class="sec-body">
+    <div class="split">
+      <div>
+        <div class="canvas-wrap" id="wrapA"><canvas id="cvA" aria-label="代价等高线与限幅盒子"></canvas></div>
+        <div class="small" style="margin-top:9px;line-height:1.6">
+          切片：固定 <code>u₁, u₃</code> 在各自最优值，只画 <b>左轮 u₀</b> 与 <b>左髋 u₂</b>。
+          椭圆是代价等高线（同一圈 = 一样贵），灰色是不可行区。
+        </div>
+      </div>
+      <div class="card">
+        <div class="controls">
+          <div class="ctl"><label>速度误差 ds <b id="lds">—</b></label><input id="sds" type="range" min="-2" max="2" step="0.002" value="0.304"></div>
+          <div class="ctl"><label>航向误差 yaw <b id="lyaw">—</b></label><input id="syaw" type="range" min="-0.4" max="0.4" step="0.002" value="0.151"></div>
+          <div class="ctl"><label>腿角误差 θ<sub>L</sub>=θ<sub>R</sub> <b id="lth">—</b></label><input id="sth" type="range" min="-0.12" max="0.12" step="0.002" value="0.079"></div>
+          <div class="ctl"><label>俯仰 pitch <b id="lp">—</b></label><input id="sp" type="range" min="-0.3" max="0.3" step="0.002" value="0.142"></div>
+          <div class="btns">
+            <button data-preset="push" aria-pressed="true">被推一下</button>
+            <button data-preset="stand">站立归零</button>
+            <button data-preset="drive">双轮顶限</button>
+          </div>
+          <div class="small">腿长 <select id="model" style="background:#0d1622;color:#cfe0f0;border:1px solid var(--line2);border-radius:6px;padding:3px 6px"></select></div>
+        </div>
+        <hr>
+        <table>
+          <thead><tr><th>通道</th><th>v</th><th>clip(v)</th><th>u*</th><th></th></tr></thead>
+          <tbody id="tblU"></tbody>
+        </table>
+        <p class="small" id="qpsum" style="margin:10px 0 0"></p>
+      </div>
+    </div>
+
+    <div class="grid2" style="margin-top:16px">
+      <div class="card">
+        <h3 style="margin:0 0 6px;font-size:15px">这三个量分别是什么</h3>
+        <p class="small" style="margin:0 0 6px"><b>v = −K̂x</b>：假设未来 3 ms 力矩不变、且不限幅时，代价最小的那个常值力矩。也就是“LQR 那一步”。</p>
+        <p class="small" style="margin:0 0 6px"><b>clip(v)</b>：四路各裁各的，最简单、也最不聪明的做法。</p>
+        <p class="small" style="margin:0"><b>u*</b>：带约束的真正最优。它<b>不会</b>只把越界的那一路拉回来 —— 它会让其余通道一起重分配。</p>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 6px;font-size:15px">把 ds 拖回 0 试试</h3>
+        <p class="small" style="margin:0">没有输入饱和时，<b>三点会重合</b>：u* = v = clip(v)。这正是“限幅只在饱和附近起作用”的直观含义。
+        也说明这套表在正常工作区里不会突然改变手感。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 3 -->
+<section id="h">
+  <div class="sec-head">
+    <div class="num">03</div>
+    <div>
+      <h2>QP 矩阵到底在干嘛：4×4 的 H</h2>
+      <p>H 决定“谁替谁出力”，v 决定“往哪出力”，限幅决定“能出多少”。点格子看它对当前这套参数意味着什么。</p>
+    </div>
+  </div>
+  <div class="sec-body">
+    <div class="split">
+      <div class="card">
+        <div id="hgrid" class="hgrid"></div>
+        <div class="explain" id="hexplain"></div>
+        <p class="small" style="margin:10px 0 0">数值为 <code>H</code> 的原始量纲（表里存的是除以最大对角元后的版本，缩放不影响最优解）。</p>
+      </div>
+      <div>
+        <div class="formula">
+          J = Σₖ xₖᵀQxₖ + xₙᵀPxₙ + N·uᵀRu　<span class="c">N = 3</span><br><br>
+          = (u−v)ᵀ<b>H</b>(u−v) + const<br><br>
+          <span class="c">H = N·R + ΓᵀQΓ　　 v = −H⁻¹f，f = F·x</span>
+        </div>
+        <div class="cards4" style="grid-template-columns:1fr 1fr;margin-top:12px">
+          <div class="kv"><b id="kcond">—</b><span>条件数 cond(H)</span></div>
+          <div class="kv"><b id="keig">—</b><span>特征值区间（≈11 倍）</span></div>
+        </div>
+        <div class="card" style="margin-top:12px">
+          <p class="small" style="margin:0">对角线的“手工部分”是 <code>N·R = [30, 30, 3, 3]</code>：轮子比髋“贵” 10 倍。
+          非对角线<b>全部来自模型</b> —— R 没有交叉项，是 3 ms 预测里“这一路力矩会怎样影响 Q 加权的状态”自己长出来的。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 4 -->
+<section id="explicit">
+  <div class="sec-head">
+    <div class="num">04</div>
+    <div>
+      <h2>“显式”的含义：把状态平面切成 81 块</h2>
+      <p>每个输入只有三种状态：自由 / 顶到上限 / 顶到下限。4 路输入 → 3⁴ = 81 种组合，每种组合是一段仿射律，覆盖状态空间里的一块。</p>
+    </div>
+  </div>
+  <div class="sec-body">
+
+    <div class="split">
+      <div>
+        <div class="canvas-wrap" id="wrapB"><canvas id="cvB" aria-label="状态平面上的区域划分"></canvas><div class="tip" id="tipB"></div></div>
+        <div class="small" style="margin-top:9px;line-height:1.6">
+          横轴 ds、纵轴 pitch，其余 8 个状态固定在滑块值。颜色 = 哪几路输入饱和，也就是表里的 <code>free_mask</code>。
+          在图上点一下会把状态挪过去；鼠标悬停可以探针。
+        </div>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 8px;font-size:15px">探针</h3>
+        <div id="probe" class="small" style="min-height:150px"></div>
+        <div class="legend" id="legendB"></div>
+      </div>
+    </div>
+
+    <div class="grid2" style="margin-top:18px">
+      <div class="card">
+        <h3 style="margin:0 0 4px;font-size:15px">81 不是随便来的</h3>
+        <p class="small" style="margin:0 0 12px">按“有几路饱和”分组，数量正好是二项式 × 2ᵏ：</p>
+        <div id="binom"></div>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 4px;font-size:15px">81 段律，其实只用 16 个矩阵</h3>
+        <p class="small" style="margin:0 0 10px">仿射律只依赖“哪些通道是自由的”（<code>free_mask</code>，共 2⁴ = 16 种），跟具体顶的是上限还是下限无关：</p>
+        <div id="masks16" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+        <p class="small" style="margin:12px 0 0">所以表里只存 <b>16 个 4×4 的 T<sub>FA</sub></b>，每个区域靠 <code>free_mask</code> 索引它。<code>T<sub>FA</sub> = −H<sub>FF</sub>⁻¹H<sub>FA</sub></code> 全部离线算好。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 5 -->
+<section id="flow">
+  <div class="sec-head">
+    <div class="num">05</div>
+    <div>
+      <h2>离线算一次，在线每毫秒查一次</h2>
+      <p>左边所有事情在电脑上做一次；右边是单片机上每个 1 ms 周期真正执行的步骤。</p>
+    </div>
+  </div>
+  <div class="sec-body">
+    <div class="flow">
+      <div class="card col off">
+        <h3>离线（PC / MATLAB / Python）</h3>
+        <div class="step"><i>01</i><div><b>建模 A、B</b><span class="why">解析动力学或辨识；本仓库用 5 个刚体方程线性化</span></div></div>
+        <div class="step"><i>02</i><div><b>零阶保持离散</b><span class="why">Ad=exp(A·Ts)，Bd=∫exp(Aτ)Bdτ，Ts=1 ms</span></div></div>
+        <div class="step"><i>03</i><div><b>终端代价 P</b><span class="why">离散 Riccati（DARE）</span></div></div>
+        <div class="step"><i>04</i><div><b>凝聚成 H、f → 增益 K̂</b><span class="why">H = N·R + ΓᵀQΓ，f = ΓᵀQΦ</span></div></div>
+        <div class="step"><i>05</i><div><b>枚举 81 区域</b><span class="why">每个自由集解一次 H<sub>FF</sub>⁻¹H<sub>FA</sub> → 16 个 T<sub>FA</sub></span></div></div>
+        <div class="step"><i>06</i><div><b>×39 档腿长 → 生成 mpc_tables.h</b><span class="why">float + const，系数 49,233 B</span></div></div>
+      </div>
+      <div class="card col on">
+        <h3>在线（STM32，每 1 ms）</h3>
+        <div class="step"><i>01</i><div><b>读状态</b><span class="why">估计器给 x[10]，减参考、yaw wrap</span></div></div>
+        <div class="step"><i>02</i><div><b>选最近腿长档</b><span class="why">39 档里最近的一个，不插值</span></div></div>
+        <div class="step"><i>03</i><div><b>v = −K̂x + offset</b><span class="why">40 次乘加</span></div></div>
+        <div class="step"><i>04</i><div><b>找区域</b><span class="why">先试上周期区域，KKT 不通过再扫 81 个</span></div></div>
+        <div class="step"><i>05</i><div><b>u<sub>F</sub> = v<sub>F</sub> + T<sub>FA</sub>(u<sub>A</sub>−v<sub>A</sub>)</b><span class="why">4×4 乘加 + 限幅</span></div></div>
+        <div class="step"><i>06</i><div><b>输出 / 失败清零</b><span class="why">返回 0 由调用方决定回退</span></div></div>
+        <div class="timebar" title="示意，不是实测比例">
+          <div class="s1">读数</div><div class="s2">选档</div><div class="s3">v + 区域匹配</div><div class="s4">合成</div><div class="s5">输出</div>
+        </div>
+        <p class="small" style="margin:8px 0 0">条宽只是示意，不是实测比例。最坏路径要扫 81 个区域，必须用 DWT 在板上实测。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 6 -->
+<section id="code">
+  <div class="sec-head">
+    <div class="num">06</div>
+    <div>
+      <h2>看代码：三段就讲完了</h2>
+      <p>离线凝聚、在线查表、以及固件里的调用点。都是仓库里的真实代码，做了删减。</p>
+    </div>
+  </div>
+  <div class="sec-body">
+    <details open>
+      <summary>① 离线：把代价凝聚成 H 和增益<span>MuJoCo_WheeledLeg/generate_mpc.py</span></summary>
+      <pre id="code1"></pre>
+    </details>
+    <details>
+      <summary>② 在线：判断区域 + 一次仿射运算<span>embedded_mpc/explicit_mpc.c</span></summary>
+      <pre id="code2"></pre>
+    </details>
+    <details>
+      <summary>③ 调用点：替换掉 LQR 那一段<span>APP/APP_Task/src/CalculateTask.cpp</span></summary>
+      <pre id="code3"></pre>
+    </details>
+    <p class="small" style="margin-top:8px">注意 <code>evaluate</code> 的返回值：0 表示输入非有限、腿长越界或区域匹配失败。固件里必须检查它并回退，不能把未校验的力矩发出去。</p>
+  </div>
+</section>
+
+<!-- ============================================================ 7 -->
+<section id="deploy">
+  <div class="sec-head">
+    <div class="num">07</div>
+    <div>
+      <h2>部署到单片机：资源与接入</h2>
+      <p>在 STM32H723（Cortex-M7 @ 550 MHz）上，这套东西占多少、放在哪、怎么接。</p>
+    </div>
+  </div>
+  <div class="sec-body">
+    <div class="cards4">
+      <div class="kv"><b>39</b><span>腿长分档（90–450 mm）</span></div>
+      <div class="kv"><b>49,233 B</b><span>系数（只读）</span></div>
+      <div class="kv"><b>50,216 B</b><span>text + rodata（-Os）</span></div>
+      <div class="kv"><b>4 B</b><span>上下文（model/region/checks）</span></div>
+    </div>
+
+    <div class="grid2" style="margin-top:16px">
+      <div class="card">
+        <h3 style="margin:0 0 8px;font-size:15px">接入步骤</h3>
+        <div class="step"><i>1</i><div><b>拷 3 个文件</b><span class="why">explicit_mpc.c → APP/src/；.h 与 mpc_tables.h → APP/inc/</span></div></div>
+        <div class="step"><i>2</i><div><b>重跑 cmake configure</b><span class="why">CMake 用 GLOB 收 APP/src/*.c，新文件自动进工程</span></div></div>
+        <div class="step"><i>3</i><div><b>周期里调用</b><span class="why">替换 CalculateTask.cpp 里 LQR_K_GetInterpolated + CalculateWithGain</span></div></div>
+        <div class="step"><i>4</i><div><b>先影子运行</b><span class="why">只算不下发，记录与 LQR 的差值，同时用 DWT 测最坏耗时</span></div></div>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 8px;font-size:15px">上板前必须对齐的 5 件事</h3>
+        <table>
+          <thead><tr><th>量</th><th>表里</th><th>固件现状</th></tr></thead>
+          <tbody>
+            <tr><td>俯仰列</td><td class="m">+pitch</td><td class="m">−pitch → 取反</td></tr>
+            <tr><td>轮端</td><td class="m">±7 N·m</td><td class="m">Fw 限 6.0 → 传 lim=6</td></tr>
+            <tr><td>髋端</td><td class="m">±10 N·m</td><td class="m">VMC 限 2.0 → 传 lim=2</td></tr>
+            <tr><td>轮半径</td><td class="m">0.060 m</td><td class="m">K 表按 0.0525</td></tr>
+            <tr><td>周期</td><td class="m">1 ms</td><td class="m">cal_dt 必须真是 1 ms</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="warnbox" style="margin-top:14px">
+      <b>限幅要传对，但不需要重新生成表。</b>表的 <code>gain</code> / <code>H</code> / <code>T</code> 与限幅无关，<code>lim</code> 是每个周期传进去的参数：
+      同一张表传 <code>{7,7,10,10}</code> 和 <code>{6,6,2,2}</code> 都正确，只是活跃集不同。传错才会让表以为髋有 5 倍的权限。
+      另外，表里的 u 只是<b>平衡输入</b>，不含重力补偿、roll 差动、轮反作用前馈和最终电机限幅，
+      叠加之后实际力矩和表里预测的不是一回事。
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 8 -->
+<section id="verify">
+  <div class="sec-head">
+    <div class="num">08</div>
+    <div>
+      <h2>它被验证到什么程度</h2>
+      <p>已经做过的检查，以及还没做的。别把“交叉编译通过”当成“板上时序通过”。</p>
+    </div>
+  </div>
+  <div class="sec-body">
+    <div class="grid2">
+      <div class="card">
+        <table>
+          <thead><tr><th>检查</th><th>结果</th></tr></thead>
+          <tbody>
+            <tr><td>120 组独立有界 QP 对照</td><td class="m">8.7e-6 N·m</td></tr>
+            <tr><td>39 档 × 40 组 C / Python 对照</td><td class="m">7.4e-6 N·m</td></tr>
+            <tr><td>40 N 推力 0.2 s</td><td class="m">俯仰峰值 1.27°</td></tr>
+            <tr><td>持续站立 30 s</td><td class="m">0.126°</td></tr>
+            <tr><td>跳跃 / 120° 自起接管</td><td class="m">通过</td></tr>
+            <tr><td>板上最坏耗时</td><td class="m" style="color:var(--warn)">未测</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 8px;font-size:15px">怎么自己跑一遍</h3>
+        <pre style="border:0;background:transparent;padding:0;font-size:12.2px">python -B generate_mpc.py            <span class="cm"># 改参数后重新生成表</span>
+python -B -m unittest test_mpc -v    <span class="cm"># QP 对照 / C 一致性 / 动力学</span>
+python -B view_gui.py                <span class="cm"># 默认就是显式 MPC</span>
+python -B c_sim/build/wheelleg_c_sim.exe ./wheelbipe_lqr.xml 5 0.1339 0</pre>
+        <p class="small" style="margin:10px 0 0">C 版仿真（<code>c_sim/</code>）把 MuJoCo 物理、VMC、离地检测和<b>同一份</b> explicit_mpc.c 放进一个程序，是上板前的半实物验证平台。</p>
+      </div>
+    </div>
+    <div class="okbox" style="margin-top:14px">
+      页面里的交互不是示意图：<code>evalMPC()</code> 逐行照搬了 C 的 81 区域循环，系数直接来自 <code>mpc_tables</code>。
+      加载时会把 20 组“状态 → 力矩”与 Python 参考值对比，结果显示在最上面的徽章里。
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="wrap">
+  <hr>
+  <h3>相关文件</h3>
+  <div class="filelist">
+    <a href="../../MuJoCo_WheeledLeg/embedded_mpc/explicit_mpc.c">MuJoCo_WheeledLeg/embedded_mpc/explicit_mpc.c</a> <span>在线查表实现</span>
+    <a href="../../MuJoCo_WheeledLeg/embedded_mpc/mpc_tables.h">MuJoCo_WheeledLeg/embedded_mpc/mpc_tables.h</a> <span>39 档 × 81 区域的系数</span>
+    <a href="../../MuJoCo_WheeledLeg/generate_mpc.py">MuJoCo_WheeledLeg/generate_mpc.py</a> <span>离线设计 + 导表</span>
+    <a href="../../MuJoCo_WheeledLeg/explicit_mpc.py">MuJoCo_WheeledLeg/explicit_mpc.py</a> <span>Python 参考实现</span>
+    <a href="../../MuJoCo_WheeledLeg/test_mpc.py">MuJoCo_WheeledLeg/test_mpc.py</a> <span>QP / C / 动力学验证</span>
+    <a href="../../MuJoCo_WheeledLeg/c_sim/">MuJoCo_WheeledLeg/c_sim/</a> <span>纯 C 仿真，跑同一份 MPC</span>
+    <a href="../../MuJoCo_WheeledLeg/embedded_mpc/README.md">MuJoCo_WheeledLeg/embedded_mpc/README.md</a> <span>数学定义与硬件适配说明</span>
+    <a href="../mpc_hpm6754/index.html">docs/mpc_hpm6754/index.html</a> <span>另一条路线：在线 QP</span>
+  </div>
+  <hr>
+  <p style="margin:0 0 10px">想要完整推导（五个刚体方程、WBC 雅可比、H 矩阵展开、81 区域证明）？看 <a href="paper.html">论文式推导</a>；想看 84 行 C 代码怎么跑，看 <a href="c_impl.html">C 实现逐行拆解</a>。</p>
+  <p style="margin:0">本页不加载任何外部脚本、字体或网络请求，双击即可离线查看，也可直接打印为 PDF。
+  数据由 <code>generate_mpc.py</code> 生成，页面内的控制律与 <code>explicit_mpc.c</code> 的求值顺序一致。</p>
+</footer>
+
+<script id="mpc-data" type="application/json">{"dt":0.001,"horizon":3,"lengths":[0.1339,0.15,0.27,0.35],"models":[{"length":0.1339,"gain":[[-0.46704062,-2.0309838,-11.525498,-0.83166574,-26.403652,-0.71456506,-4.8204152,-0.24705436,-30.759083,-2.0083606],[-0.46704062,-2.0309838,11.525498,0.83166574,-4.8204152,-0.24705436,-26.403652,-0.71456506,-30.759083,-2.0083606],[1.4273978,6.1614531,-22.364135,-1.6345152,104.17548,2.5065727,-16.000178,-0.053809798,-92.659089,-4.7348942],[1.4273978,6.1614531,22.364135,1.6345152,-16.000178,-0.053809798,104.17548,2.5065727,-92.659089,-4.7348942]],"h":[[1.0,0.10389776,-0.10767475,-0.016207465],[0.10389776,1.0,-0.016207465,-0.10767475],[-0.10767475,-0.016207465,0.11805437,-0.002720559],[-0.016207465,-0.10767475,-0.002720559,0.11805437]],"scale":45.3295,"corr":[[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]],[[0.0,-0.10389776,0.10767475,0.016207465],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[-0.10389776,0.0,0.016207465,0.10767475],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.10714746,0.0050750837],[0.0,0.0,0.0050750837,0.10714746],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.91207762,0.13728814,0.0,0.023044966],[0.0,0.0,0.0,0.0]],[[0.0,-0.0988202,0.0,0.020724092],[0.0,0.0,0.0,0.0],[0.0,0.047156443,0.0,0.041946946],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[-0.089314025,0.0,0.0,0.1082892],[0.89981586,0.0,0.0,0.037911789],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.010112181],[0.0,0.0,0.0,0.10738604],[0.0,0.0,0.0,0.04701089],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.13728814,0.91207762,0.023044966,0.0]],[[0.0,-0.089314025,0.1082892,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.89981586,0.037911789,0.0]],[[0.0,0.0,0.0,0.0],[-0.0988202,0.0,0.020724092,0.0],[0.0,0.0,0.0,0.0],[0.047156443,0.0,0.041946946,0.0]],[[0.0,0.0,0.10738604,0.0],[0.0,0.0,0.010112181,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.04701089,0.0]],[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.91572774,0.15839105,0.0,0.0],[0.15839105,0.91572774,0.0,0.0]],[[0.0,-0.080105522,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.085036203,0.0,0.0],[0.0,0.90303974,0.0,0.0]],[[0.0,0.0,0.0,0.0],[-0.080105522,0.0,0.0,0.0],[0.90303974,0.0,0.0,0.0],[0.085036203,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]]],"radius":0.999767,"eigMin":4.54,"eigMax":50.7,"cond":11.0},{"length":0.15,"gain":[[-0.51335405,-2.1903843,-11.354782,-0.82338218,-28.947401,-0.81423969,-5.3626922,-0.2917608,-29.408471,-1.9069678],[-0.51335405,-2.1903843,11.354782,0.82338218,-5.3626922,-0.2917608,-28.947401,-0.81423969,-29.408471,-1.9069678],[1.4420093,6.111411,-23.250413,-1.7184911,107.47761,2.6884506,-18.534348,-0.10598892,-96.723549,-4.893679],[1.4420093,6.111411,23.250413,1.7184911,-18.534348,-0.10598892,107.47761,2.6884506,-96.723549,-4.893679]],"h":[[1.0,0.096526452,-0.09047959,-0.01305871],[0.096526452,1.0,-0.01305871,-0.09047959],[-0.09047959,-0.01305871,0.1112655,-0.0025205181],[-0.01305871,-0.09047959,-0.0025205181,0.1112655]],"scale":43.7337,"corr":[[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]],[[0.0,-0.096526452,0.09047959,0.01305871],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[-0.096526452,0.0,0.01305871,0.09047959],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.090058183,0.0043657132],[0.0,0.0,0.0043657132,0.090058183],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.81318635,0.11736531,0.0,0.022653185],[0.0,0.0,0.0,0.0]],[[0.0,-0.092730066,0.0,0.016308271],[0.0,0.0,0.0,0.0],[0.0,0.041958483,0.0,0.035914848],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[-0.086039154,0.0,0.0,0.090914751],[0.80308834,0.0,0.0,0.033323423],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0079410974],[0.0,0.0,0.0,0.090231505],[0.0,0.0,0.0,0.039700825],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.11736531,0.81318635,0.022653185,0.0]],[[0.0,-0.086039154,0.090914751,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.80308834,0.033323423,0.0]],[[0.0,0.0,0.0,0.0],[-0.092730066,0.0,0.016308271,0.0],[0.0,0.0,0.0,0.0],[0.041958483,0.0,0.035914848,0.0]],[[0.0,0.0,0.090231505,0.0],[0.0,0.0,0.0079410974,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.039700825,0.0]],[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.81626393,0.13585629,0.0,0.0],[0.13585629,0.81626393,0.0,0.0]],[[0.0,-0.079594561,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.070886116,0.0,0.0],[0.0,0.80545051,0.0,0.0]],[[0.0,0.0,0.0,0.0],[-0.079594561,0.0,0.0,0.0],[0.80545051,0.0,0.0,0.0],[0.070886116,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]]],"radius":0.999762,"eigMin":4.29,"eigMax":48.4,"cond":11.0},{"length":0.27,"gain":[[-0.72537341,-2.8705763,-10.282434,-0.76114557,-40.760908,-1.4733537,-7.6778024,-0.59987774,-20.795591,-1.3452541],[-0.72537341,-2.8705763,10.282434,0.76114557,-7.6778024,-0.59987774,-40.760908,-1.4733537,-20.795591,-1.3452541],[1.2070146,4.7503243,-27.983532,-2.2754016,109.99394,3.5975939,-35.579023,-0.78201612,-116.10472,-5.6949806],[1.2070146,4.7503243,27.983532,2.2754016,-35.579023,-0.78201612,109.99394,3.5975939,-116.10472,-5.6949806]],"h":[[1.0,0.064439238,-0.036835324,-0.002391593],[0.064439238,1.0,-0.002391593,-0.036835324],[-0.036835324,-0.002391593,0.095862381,-0.00078805595],[-0.002391593,-0.036835324,-0.00078805595,0.095862381]],"scale":38.7462,"corr":[[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]],[[0.0,-0.064439238,0.036835324,0.002391593],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[-0.064439238,0.0,0.002391593,0.036835324],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.036834162,1.8027641e-05],[0.0,0.0,1.8027641e-05,0.036834162],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.38425213,0.024948191,0.0,0.0082207008],[0.0,0.0,0.0,0.0]],[[0.0,-0.06443224,0.0,0.0027330894],[0.0,0.0,0.0,0.0],[0.0,0.0001899654,0.0,0.0092708962],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[-0.063524053,0.0,0.0,0.036857184],[0.38266732,0.0,0.0,0.0091402208],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.00035977107],[0.0,0.0,0.0,0.03683433],[0.0,0.0,0.0,0.0092778935],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.024948191,0.38425213,0.0082207008,0.0]],[[0.0,-0.063524053,0.036857184,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.38266732,0.0091402208,0.0]],[[0.0,0.0,0.0,0.0],[-0.06443224,0.0,0.0027330894,0.0],[0.0,0.0,0.0,0.0],[0.0001899654,0.0,0.0092708962,0.0]],[[0.0,0.0,0.03683433,0.0],[0.0,0.0,0.00035977107,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0092778935,0.0]],[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.3844832,0.028108912,0.0,0.0],[0.028108912,0.3844832,0.0,0.0]],[[0.0,-0.063386283,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0037379512,0.0,0.0],[0.0,0.38270149,0.0,0.0]],[[0.0,0.0,0.0,0.0],[-0.063386283,0.0,0.0,0.0],[0.38270149,0.0,0.0,0.0],[0.0037379512,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]]],"radius":0.999743,"eigMin":3.62,"eigMax":41.3,"cond":11.0},{"length":0.35,"gain":[[-0.793204,-3.0681875,-9.8048273,-0.72341926,-44.759139,-1.8511127,-8.2971561,-0.77864487,-16.692782,-1.1020843],[-0.793204,-3.0681875,9.8048273,0.72341926,-8.2971561,-0.77864487,-44.759139,-1.8511127,-16.692782,-1.1020843],[1.0044695,3.8632425,-29.756778,-2.5842419,107.20273,4.097767,-45.122021,-1.4026082,-122.28734,-5.963742],[1.0044695,3.8632425,29.756778,2.5842419,-45.122021,-1.4026082,107.20273,4.097767,-122.28734,-5.963742]],"h":[[1.0,0.052691316,-0.02461069,-7.4859703e-05],[0.052691316,1.0,-7.4859703e-05,-0.02461069],[-0.02461069,-7.4859703e-05,0.094498161,0.00012732538],[-7.4859703e-05,-0.02461069,0.00012732538,0.094498161]],"scale":37.4097,"corr":[[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]],[[0.0,-0.052691316,0.02461069,7.4859703e-05],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[-0.052691316,0.0,7.4859703e-05,0.02461069],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.024675253,-0.0012253119],[0.0,0.0,-0.0012253119,0.024675253],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.26043565,0.00079218159,0.0,-0.0013473847],[0.0,0.0,0.0,0.0]],[[0.0,-0.053011598,0.0,4.1968633e-05],[0.0,0.0,0.0,0.0],[0.0,-0.013013929,0.0,-0.0013364546],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[-0.052671823,0.0,0.0,0.024610591],[0.26039393,0.0,0.0,-0.0013278887],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,-0.0012662137],[0.0,0.0,0.0,0.024677284],[0.0,0.0,0.0,-0.001657603],[0.0,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.00079218159,0.26043565,-0.0013473847,0.0]],[[0.0,-0.052671823,0.024610591,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.26039393,-0.0013278887,0.0]],[[0.0,0.0,0.0,0.0],[-0.053011598,0.0,4.1968633e-05,0.0],[0.0,0.0,0.0,0.0],[-0.013013929,0.0,-0.0013364546,0.0]],[[0.0,0.0,0.024677284,0.0],[0.0,0.0,-0.0012662137,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,-0.001657603,0.0]],[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.26043506,0.00044127537,0.0,0.0],[0.00044127537,0.26043506,0.0,0.0]],[[0.0,-0.053000669,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,-0.013361957,0.0,0.0],[0.0,0.26041167,0.0,0.0]],[[0.0,0.0,0.0,0.0],[-0.053000669,0.0,0.0,0.0],[0.26041167,0.0,0.0,0.0],[-0.013361957,0.0,0.0,0.0]],[[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0],[0.0,0.0,0.0,0.0]]],"radius":0.999737,"eigMin":3.5,"eigMax":39.4,"cond":11.0}],"regions":[[0,0,0,0],[0,0,0,-1],[0,0,0,1],[0,0,-1,0],[0,0,1,0],[0,-1,0,0],[0,1,0,0],[-1,0,0,0],[1,0,0,0],[0,0,-1,-1],[0,0,-1,1],[0,0,1,-1],[0,0,1,1],[0,-1,0,-1],[0,-1,0,1],[0,-1,-1,0],[0,-1,1,0],[0,1,0,-1],[0,1,0,1],[0,1,-1,0],[0,1,1,0],[-1,0,0,-1],[-1,0,0,1],[-1,0,-1,0],[-1,0,1,0],[-1,-1,0,0],[-1,1,0,0],[1,0,0,-1],[1,0,0,1],[1,0,-1,0],[1,0,1,0],[1,-1,0,0],[1,1,0,0],[0,-1,-1,-1],[0,-1,-1,1],[0,-1,1,-1],[0,-1,1,1],[0,1,-1,-1],[0,1,-1,1],[0,1,1,-1],[0,1,1,1],[-1,0,-1,-1],[-1,0,-1,1],[-1,0,1,-1],[-1,0,1,1],[-1,-1,0,-1],[-1,-1,0,1],[-1,-1,-1,0],[-1,-1,1,0],[-1,1,0,-1],[-1,1,0,1],[-1,1,-1,0],[-1,1,1,0],[1,0,-1,-1],[1,0,-1,1],[1,0,1,-1],[1,0,1,1],[1,-1,0,-1],[1,-1,0,1],[1,-1,-1,0],[1,-1,1,0],[1,1,0,-1],[1,1,0,1],[1,1,-1,0],[1,1,1,0],[-1,-1,-1,-1],[-1,-1,-1,1],[-1,-1,1,-1],[-1,-1,1,1],[-1,1,-1,-1],[-1,1,-1,1],[-1,1,1,-1],[-1,1,1,1],[1,-1,-1,-1],[1,-1,-1,1],[1,-1,1,-1],[1,-1,1,1],[1,1,-1,-1],[1,1,-1,1],[1,1,1,-1],[1,1,1,1]],"masks":[15,7,7,11,11,13,13,14,14,3,3,3,3,5,5,9,9,5,5,9,9,6,6,10,10,12,12,6,6,10,10,12,12,1,1,1,1,1,1,1,1,2,2,2,2,4,4,8,8,4,4,8,8,2,2,2,2,4,4,8,8,4,4,8,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"cases":[{"model":0,"x":[0.0,0.304,0.151,0.0,0.079,0.0,0.079,0.0,0.142,0.0],"u":[7.0,5.8871721,5.7159465,0.75525415],"region":8},{"model":0,"x":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"u":[0.0,0.0,0.0,0.0],"region":0},{"model":0,"x":[0.0,2.0,0.0,0.0,0.0,0.0,0.0,0.0,0.1,0.0],"u":[7.0,7.0,-3.2050925,-3.2050925],"region":32},{"model":0,"x":[0.025019093,1.1916414,0.22054855,-0.4396685,-0.039966743,0.59768551,-0.098946939,0.51396547,0.089120829,-0.064130094],"u":[6.2424716,0.57779895,5.8998835,4.7747566],"region":0},{"model":0,"x":[-0.039393515,-0.66472316,-0.19610433,-0.087877911,0.00090965179,0.085595763,0.099100057,0.46825907,0.036653769,0.9779203],"u":[0.070944606,7.0,8.9478942,5.1996947],"region":6},{"model":1,"x":[0.0,0.304,0.151,0.0,0.079,0.0,0.079,0.0,0.142,0.0],"u":[7.0,6.0182421,6.5352536,1.1788494],"region":8},{"model":1,"x":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"u":[0.0,0.0,0.0,0.0],"region":0},{"model":1,"x":[0.0,2.0,0.0,0.0,0.0,0.0,0.0,0.0,0.1,0.0],"u":[7.0,7.0,-2.8566844,-2.8566844],"region":32},{"model":1,"x":[-0.05693826,-1.0193639,0.090031683,-0.72969279,-0.092863944,0.023822112,-0.0067587949,0.66746844,0.038767876,0.028235293],"u":[-4.1405267,-1.7193436,10.0,6.1410191],"region":4},{"model":1,"x":[-0.00062531292,-0.75745523,-0.39056478,-0.49215657,0.038406424,-0.47902924,-0.026092738,-0.79402521,0.099014319,-0.69107784],"u":[-4.6851758,1.9634736,-3.158369,10.0],"region":2},{"model":2,"x":[0.0,0.304,0.151,0.0,0.079,0.0,0.079,0.0,0.142,0.0],"u":[7.0,6.2324451,10.0,4.9066371],"region":30},{"model":2,"x":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"u":[0.0,0.0,0.0,0.0],"region":0},{"model":2,"x":[0.0,2.0,0.0,0.0,0.0,0.0,0.0,0.0,0.1,0.0],"u":[7.0,7.0,1.7712043,1.7712043],"region":32},{"model":2,"x":[-0.046480139,1.1409965,0.0078326479,0.55544039,0.027943433,0.38683352,-0.081700879,0.065830114,0.0023316709,0.74267875],"u":[5.913641,0.99925827,-6.7013421,7.6997049],"region":0},{"model":2,"x":[-0.027747188,0.2945522,-0.35259869,-0.17978912,-0.035392731,-0.55968043,0.063267621,-0.19288613,0.14362437,0.17998339],"u":[-1.614417,7.0,10.0,10.0],"region":40},{"model":3,"x":[0.0,0.304,0.151,0.0,0.079,0.0,0.079,0.0,0.142,0.0],"u":[7.0,6.118482,10.0,6.8261544],"region":30},{"model":3,"x":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"u":[0.0,0.0,0.0,0.0],"region":0},{"model":3,"x":[0.0,2.0,0.0,0.0,0.0,0.0,0.0,0.0,0.1,0.0],"u":[7.0,7.0,4.2920732,4.2920732],"region":32},{"model":3,"x":[0.021011251,0.41398974,0.1411602,-0.55873917,-0.011937307,-0.41669766,-0.01950034,-0.64527345,0.14034842,-0.56999193],"u":[1.8645519,-0.53565822,10.0,10.0],"region":12},{"model":3,"x":[0.034353033,-0.59873976,0.29926162,0.25954358,-0.073676837,0.55211891,0.088989634,0.64626686,0.020915744,-0.70908009],"u":[-0.43609112,-0.014707842,10.0,-10.0],"region":11}],"hScale":[45.3295,43.7337,38.7462,37.4097]}</script>
+<script>
+(function(){
+"use strict";
+
+/* ============================================================ data */
+var D;
+try { D = JSON.parse(document.getElementById('mpc-data').textContent); }
+catch (e) { D = null; }
+if (!D) {
+  document.getElementById('selfcheck').className = 'badge bad';
+  document.getElementById('selfcheck').textContent = '数据加载失败';
+  return;
+}
+
+var LIM = [7, 7, 10, 10];
+var NR = D.regions.length;              // 81
+var CH = ['左轮', '右轮', '左髋', '右髋'];
+var CHS = ['轮L', '轮R', '髋L', '髋R'];
+
+var S = { model: 1, ds: 0.304, yaw: 0.151, th: 0.079, pitch: 0.142 };
+
+/* ============================================================ core: same order as C */
+var _des = [0,0,0,0], _u = [0,0,0,0], _gr = [0,0,0,0], _dlt = [0,0,0,0];
+
+function evalMPC(x, outU) {
+  var m = D.models[S.model], g = m.gain, h = m.h, corr = m.corr;
+  var i, j, r;
+  for (i = 0; i < 4; i++) {
+    var d = 0;
+    for (j = 0; j < 10; j++) d -= g[i][j] * x[j];
+    _des[i] = d;
+  }
+  for (r = 0; r < NR; r++) {
+    var st = D.regions[r], t = corr[D.masks[r]];
+    for (i = 0; i < 4; i++) _dlt[i] = st[i] ? st[i] * LIM[i] - _des[i] : 0;
+    var ok = true;
+    for (i = 0; i < 4; i++) {
+      var v = _des[i];
+      for (j = 0; j < 4; j++) v += t[i][j] * _dlt[j];
+      if (st[i]) v = st[i] * LIM[i];
+      if (!isFinite(v) || Math.abs(v) > LIM[i] + 2e-5) { ok = false; break; }
+      _u[i] = v;
+    }
+    if (!ok) continue;
+    var scale = 0;
+    for (i = 0; i < 4; i++) {
+      var gr = 0, row = 0;
+      for (j = 0; j < 4; j++) { var z = h[i][j] * (_u[j] - _des[j]); gr += z; row += Math.abs(z); }
+      _gr[i] = gr; if (row > scale) scale = row;
+    }
+    var kkt = true;
+    for (i = 0; i < 4; i++) if (st[i] * _gr[i] > 2e-5 * (1 + scale)) { kkt = false; break; }
+    if (kkt) {
+      if (outU) for (i = 0; i < 4; i++) outU[i] = _u[i];
+      return r;
+    }
+  }
+  if (outU) for (i = 0; i < 4; i++) outU[i] = 0;
+  return -1;
+}
+
+function makeX(ds, pitch) {
+  return [0, ds, S.yaw, 0, S.th, 0, S.th, 0, pitch, 0];
+}
+
+/* ============================================================ utils */
+function fmt(v, n) {
+  if (v === undefined || v === null || !isFinite(v)) return '—';
+  var s = v.toFixed(n === undefined ? 2 : n);
+  return (s === '-0.00' || s === '-0.0') ? s.slice(1) : s;
+}
+function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+function niceTicks(lo, hi, n) {
+  var span = (hi - lo) / n;
+  var mag = Math.pow(10, Math.floor(Math.log(span) / Math.LN10));
+  var cands = [1, 2, 2.5, 5, 10], step = 10 * mag, i;
+  for (i = 0; i < cands.length; i++) { if (cands[i] * mag >= span) { step = cands[i] * mag; break; } }
+  var out = [], t = Math.ceil(lo / step) * step;
+  for (; t <= hi + 1e-9; t += step) out.push(Math.abs(t) < step * 1e-6 ? 0 : t);
+  return { ticks: out, step: step };
+}
+function tickLabel(t, step) {
+  var dec = step >= 1 ? 0 : (step >= 0.1 ? 1 : 2);
+  return fmt(t, dec);
+}
+function $(id) { return document.getElementById(id); }
+function el(tag, cls, txt) {
+  var e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (txt !== undefined) e.textContent = txt;
+  return e;
+}
+
+/* ============================================================ canvas helper */
+function setup(cv) {
+  var dpr = Math.min(window.devicePixelRatio || 1, 2);
+  var r = cv.getBoundingClientRect();
+  var w = Math.max(10, Math.round(r.width)), h = Math.max(10, Math.round(r.height));
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  }
+  var ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  return { ctx: ctx, w: w, h: h };
+}
+
+/* ============================================================ panel A */
+var PAD = { l: 46, r: 16, t: 16, b: 34 };
+
+function drawA() {
+  var cv = $('cvA'); if (!cv) return;
+  var g = setup(cv), ctx = g.ctx, w = g.w, h = g.h;
+
+  var x = makeX(S.ds, S.pitch);
+  var u = [0,0,0,0];
+  var reg = evalMPC(x, u);
+  var v = _des.slice();
+  var clip = v.map(function (val, i) { return clamp(val, -LIM[i], LIM[i]); });
+
+  /* 视野：静止时放大细节；一旦接近限幅，就把整个盒子装进来 */
+  var mag = Math.max(Math.abs(v[0]), Math.abs(v[2]), Math.abs(u[0]), Math.abs(u[2]));
+  var ax;
+  if (mag < 1.2) ax = { x0: -3.2, x1: 3.2, y0: -4.0, y1: 4.0 };
+  else ax = {
+    x0: Math.min(-7, v[0], u[0]) - 1.2, x1: Math.max(7, v[0], u[0]) + 1.2,
+    y0: Math.min(-10, v[2], u[2]) - 1.2, y1: Math.max(10, v[2], u[2]) + 1.2
+  };
+  var X = function (d) { return PAD.l + (d - ax.x0) / (ax.x1 - ax.x0) * (w - PAD.l - PAD.r); };
+  var Y = function (d) { return h - PAD.b - (d - ax.y0) / (ax.y1 - ax.y0) * (h - PAD.t - PAD.b); };
+
+  /* background */
+  ctx.fillStyle = '#0a1018'; ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#141c27';
+  ctx.fillRect(X(-7), Y(10), X(7) - X(-7), Y(-10) - Y(10));
+
+  /* grid + ticks（先用 niceTicks 定好刻度，网格和标签共用） */
+  var tkx = niceTicks(ax.x0, ax.x1, 4), tky = niceTicks(ax.y0, ax.y1, 4);
+  ctx.strokeStyle = 'rgba(120,150,180,.08)'; ctx.lineWidth = 1;
+  tkx.ticks.forEach(function (t) {
+    if (Math.abs(t) < 1e-9) return;
+    ctx.beginPath(); ctx.moveTo(X(t), PAD.t); ctx.lineTo(X(t), h - PAD.b); ctx.stroke();
+  });
+  tky.ticks.forEach(function (t) {
+    if (Math.abs(t) < 1e-9) return;
+    ctx.beginPath(); ctx.moveTo(PAD.l, Y(t)); ctx.lineTo(w - PAD.r, Y(t)); ctx.stroke();
+  });
+
+  /* slice objective: free = (0,2), fixed = (1,3) at u */
+  var m = D.models[S.model], H = m.h;
+  var e1 = u[1] - v[1], e3 = u[3] - v[3];
+  var r0 = H[0][1] * e1 + H[0][3] * e3;
+  var r2 = H[2][1] * e1 + H[2][3] * e3;
+  var a = H[0][0], b = H[0][2], c = H[2][2];
+  var det = a * c - b * b;
+  var p = (-c * r0 + b * r2) / det;      /* H2·[p,q] = -r */
+  var q = (b * r0 - a * r2) / det;
+  var cx = v[0] + p, cy = v[2] + q;
+
+  var tr = a + c, disc = Math.sqrt(Math.max(0, tr * tr - 4 * det));
+  var l1 = (tr + disc) / 2, l2 = Math.max((tr - disc) / 2, 1e-9);
+  var ang = 0.5 * Math.atan2(2 * b, a - c);
+
+  var ex = u[0] - cx, ey = u[2] - cy;
+  var Jstar = 0.5 * (a * ex * ex + 2 * b * ex * ey + c * ey * ey);
+  var levels;
+  if (Jstar > 1e-6) levels = [1.03, 1.15, 1.35, 1.7, 2.2, 2.9].map(function (k) { return Jstar * k; });
+  else { var J0 = 0.5 * a * Math.pow((ax.x1 - ax.x0) / 2, 2); levels = [0.10, 0.22, 0.38, 0.58, 0.82, 1.1].map(function (k) { return J0 * k; }); }
+
+  /* 代价场：只画在可行域内，让“哪边贵”一眼可见 */
+  (function field() {
+    var NF = 96;
+    var off = document.createElement('canvas');
+    off.width = NF; off.height = NF;
+    var fx = off.getContext('2d');
+    var fimg = fx.createImageData(NF, NF);
+    var JJ = new Float32Array(NF * NF);
+    /* 归一化到“盒内最优点 → 盒内最远角”，这样约束带来的额外代价才看得见 */
+    var bxc = clamp(cx, -7, 7), byc = clamp(cy, -10, 10);
+    var dx0 = bxc - cx, dy0 = byc - cy;
+    var Jlo = 0.5 * (a * dx0 * dx0 + 2 * b * dx0 * dy0 + c * dy0 * dy0);
+    var Jhi = Jlo;
+    [[-7, -10], [-7, 10], [7, -10], [7, 10]].forEach(function (pt) {
+      var dx = pt[0] - cx, dy = pt[1] - cy;
+      var Jv = 0.5 * (a * dx * dx + 2 * b * dx * dy + c * dy * dy);
+      if (Jv > Jhi) Jhi = Jv;
+    });
+    Jhi = Math.max(Jhi, Jlo + 1e-9);
+    var Jref = 0.5 * a * 36;   /* 约 6 N·m 的代价尺度，保证 u* 附近有对比度 */
+    for (var fy = 0; fy < NF; fy++) {
+      var uy = ax.y1 - (fy + .5) / NF * (ax.y1 - ax.y0);
+      for (var fxp = 0; fxp < NF; fxp++) {
+        var ux = ax.x0 + (fxp + .5) / NF * (ax.x1 - ax.x0);
+        var ddx = ux - cx, ddy = uy - cy;
+        JJ[fy * NF + fxp] = 0.5 * (a * ddx * ddx + 2 * b * ddx * ddy + c * ddy * ddy);
+      }
+    }
+    for (var q2 = 0; q2 < NF * NF; q2++) {
+      var t2 = Math.sqrt(clamp((JJ[q2] - Jlo) / Jref, 0, 1));
+      fimg.data[q2 * 4] = Math.round(10 + (52 - 10) * t2);
+      fimg.data[q2 * 4 + 1] = Math.round(16 + (88 - 16) * t2);
+      fimg.data[q2 * 4 + 2] = Math.round(24 + (130 - 24) * t2);
+      fimg.data[q2 * 4 + 3] = 255;
+    }
+    fx.putImageData(fimg, 0, 0);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(X(-7), Y(10), X(7) - X(-7), Y(-10) - Y(10)); ctx.clip();
+    ctx.drawImage(off, PAD.l, PAD.t, w - PAD.l - PAD.r, h - PAD.t - PAD.b);
+    ctx.restore();
+  })();
+
+  ctx.strokeStyle = 'rgba(120,180,235,.45)'; ctx.lineWidth = 1;
+  for (var li = 0; li < levels.length; li++) {
+    var rx = Math.sqrt(2 * levels[li] / l1), ry = Math.sqrt(2 * levels[li] / l2);
+    ctx.beginPath();
+    for (var t = 0; t <= 180; t++) {
+      var th = t * Math.PI / 90;
+      var pxx = cx + rx * Math.cos(th) * Math.cos(ang) - ry * Math.sin(th) * Math.sin(ang);
+      var pyy = cy + rx * Math.cos(th) * Math.sin(ang) + ry * Math.sin(th) * Math.cos(ang);
+      if (t === 0) ctx.moveTo(X(pxx), Y(pyy)); else ctx.lineTo(X(pxx), Y(pyy));
+    }
+    ctx.stroke();
+  }
+
+  /* box */
+  ctx.save();
+  ctx.setLineDash([5, 4]); ctx.strokeStyle = '#ef6b6b'; ctx.lineWidth = 1.6;
+  ctx.strokeRect(X(-7), Y(10), X(7) - X(-7), Y(-10) - Y(10));
+  ctx.restore();
+
+  /* page state dot = u* */
+  var sat = D.regions[reg] || [0,0,0,0];
+
+  /* clip -> u* arrow */
+  var dx = u[0] - clip[0], dy = u[2] - clip[2];
+  if (Math.abs(dx) + Math.abs(dy) > 0.03) {
+    var x1 = X(clip[0]), y1 = Y(clip[2]), x2 = X(u[0]), y2 = Y(u[2]);
+    ctx.strokeStyle = 'rgba(239,107,107,.85)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    var aa = Math.atan2(y2 - y1, x2 - x1);
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - 8 * Math.cos(aa - .4), y2 - 8 * Math.sin(aa - .4));
+    ctx.lineTo(x2 - 8 * Math.cos(aa + .4), y2 - 8 * Math.sin(aa + .4));
+    ctx.closePath(); ctx.fillStyle = 'rgba(239,107,107,.9)'; ctx.fill();
+  }
+
+  /* v marker */
+  ctx.beginPath(); ctx.arc(X(v[0]), Y(v[2]), 6.5, 0, Math.PI * 2);
+  ctx.strokeStyle = '#a9bed4'; ctx.lineWidth = 1.8; ctx.stroke();
+
+  /* clip marker */
+  var cxp = X(clip[0]), cyp = Y(clip[2]), s2 = 5;
+  ctx.strokeStyle = '#e9a15a'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(cxp - s2, cyp - s2); ctx.lineTo(cxp + s2, cyp + s2);
+  ctx.moveTo(cxp + s2, cyp - s2); ctx.lineTo(cxp - s2, cyp + s2); ctx.stroke();
+
+  /* u* marker */
+  ctx.beginPath(); ctx.arc(X(u[0]), Y(u[2]), 5, 0, Math.PI * 2);
+  ctx.fillStyle = '#3ddc97'; ctx.fill();
+  ctx.strokeStyle = '#0b111a'; ctx.lineWidth = 2; ctx.stroke();
+
+  /* axes */
+  ctx.strokeStyle = 'rgba(140,165,190,.35)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(PAD.l, h - PAD.b); ctx.lineTo(w - PAD.r, h - PAD.b); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(PAD.l, PAD.t); ctx.lineTo(PAD.l, h - PAD.b); ctx.stroke();
+
+  ctx.fillStyle = '#6b7f96'; ctx.font = '10.5px ui-monospace,Consolas,monospace';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  tkx.ticks.forEach(function (t) { ctx.fillText(tickLabel(t, tkx.step), X(t), h - PAD.b + 6); });
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  tky.ticks.forEach(function (t) { ctx.fillText(tickLabel(t, tky.step), PAD.l - 7, Y(t)); });
+
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#7d90a8'; ctx.font = '11px system-ui,sans-serif';
+  ctx.fillText('左轮力矩 u₀  [N·m]', PAD.l + 2, h - 4);
+  ctx.save();
+  ctx.translate(13, (PAD.t + h - PAD.b) / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('左髋 u₂  [N·m]', 0, 0);
+  ctx.restore();
+
+  /* legend */
+  ctx.font = '11px system-ui,sans-serif';
+  ctx.fillStyle = '#93a6bd';
+  ctx.fillText('○ 无约束最优 v', PAD.l + 8, PAD.t + 14);
+  ctx.fillStyle = '#e9a15a'; ctx.fillText('✕ 逐轴裁剪', PAD.l + 112, PAD.t + 14);
+  ctx.fillStyle = '#3ddc97'; ctx.fillText('● QP 最优', PAD.l + 190, PAD.t + 14);
+
+  if (Math.abs(dx) + Math.abs(dy) < 0.03) {
+    ctx.fillStyle = '#9fe8c6'; ctx.font = '12px system-ui,sans-serif';
+    ctx.fillText('没有饱和：三点重合', PAD.l + 8, PAD.t + 34);
+  }
+
+  /* readout table */
+  var rows = '';
+  for (var i = 0; i < 4; i++) {
+    var on = sat[i] !== 0;
+    rows += '<tr><td>' + CH[i] + '</td><td class="m">' + fmt(v[i]) + '</td><td class="m">' +
+      fmt(clip[i]) + '</td><td class="m" style="color:' + (on ? '#ffb0b0' : '#c8f5e1') + '">' +
+      fmt(u[i]) + '</td><td><span class="chip ' + (on ? 'on' : 'off') + '">' +
+      (on ? '顶限' : '自由') + '</span></td></tr>';
+  }
+  $('tblU').innerHTML = rows;
+
+  var Jc = 0, Js = 0;
+  for (i = 0; i < 4; i++) for (var j = 0; j < 4; j++) {
+    Jc += (clip[i] - v[i]) * H[i][j] * (clip[j] - v[j]);
+    Js += (u[i] - v[i]) * H[i][j] * (u[j] - v[j]);
+  }
+  var over = (Js > 1e-12) ? (Jc / Js - 1) * 100 : 0;
+  $('qpsum').innerHTML = '区域 <b style="color:#cfe0f0">#' + reg + '</b>　活跃集 <span class="pill">' +
+    (D.regions[reg] || []).map(function (s) { return s > 0 ? '+1' : (s < 0 ? '-1' : '0'); }).join(' ') +
+    '</span>　' + (over > 0.05
+      ? '逐轴裁剪的代价比 QP 高 <b style="color:#e9a15a">' + fmt(over, 1) + '%</b>'
+      : '两者代价相同');
+
+  $('lds').textContent = fmt(S.ds) + ' m/s';
+  $('lyaw').textContent = fmt(S.yaw * 57.2958, 1) + '°';
+  $('lth').textContent = fmt(S.th * 57.2958, 1) + '°';
+  $('lp').textContent = fmt(S.pitch, 3) + ' rad (' + fmt(S.pitch * 57.2958, 1) + '°)';
+}
+
+/* ============================================================ panel B: partition */
+var BX = { d0: -2, d1: 2, p0: -0.3, p1: 0.3 };
+var NX = 260, NY = 182;
+var grid = null, gridKey = '';
+var probe = { ds: S.ds, pitch: S.pitch, hover: false };
+var lastHover = null;
+
+var FIXED = { 15: '#22303f', 12: '#2f6b9e', 3: '#9c6b2f', 0: '#2f7d5c' };
+var EXTRA = ['#6b3f7a', '#3f6b7a', '#6b7a3f', '#7a4f3f', '#4f3f7a', '#3f7a5f',
+             '#7a3f4f', '#5f5f7a', '#7a6a2f', '#2f4f6f', '#6f2f4f', '#3f7a3f'];
+var maskColor = {};
+(function () {
+  var ei = 0;
+  for (var mk = 0; mk < 16; mk++) {
+    if (FIXED[mk]) maskColor[mk] = FIXED[mk];
+    else maskColor[mk] = EXTRA[ei++ % EXTRA.length];
+  }
+})();
+
+function hex2rgb(h) {
+  return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+}
+function maskLabel(mk) {
+  var act = [];
+  for (var i = 0; i < 4; i++) if (!((mk >> i) & 1)) act.push(i);
+  if (!act.length) return '无饱和';
+  if (act.length === 4) return '全饱和';
+  if (act.length === 2 && act[0] === 0 && act[1] === 1) return '双轮顶限';
+  if (act.length === 2 && act[0] === 2 && act[1] === 3) return '双髋顶限';
+  return act.map(function (i) { return CH[i]; }).join('+');
+}
+
+var PAL = (function () {
+  var p = [];
+  for (var i = 0; i < 16; i++) p.push(hex2rgb(maskColor[i]));
+  return p;
+})();
+var DARK = hex2rgb('#070c13');
+var xbuf = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+function buildGrid() {
+  var key = S.model + '|' + S.yaw.toFixed(4) + '|' + S.th.toFixed(4);
+  if (key === gridKey && grid) return;
+  gridKey = key;
+  var nx = NX, ny = NY, k, py, px;
+  var mask = new Uint8Array(nx * ny);
+  var colors = new Uint8Array(nx * ny * 3);
+  var t0 = performance.now();
+  xbuf[2] = S.yaw; xbuf[4] = S.th; xbuf[6] = S.th; xbuf[0] = 0; xbuf[3] = 0; xbuf[5] = 0; xbuf[7] = 0; xbuf[9] = 0;
+  for (py = 0; py < ny; py++) {
+    var pitch = BX.p1 - (py + 0.5) / ny * (BX.p1 - BX.p0);
+    xbuf[8] = pitch;
+    for (px = 0; px < nx; px++) {
+      xbuf[1] = BX.d0 + (px + 0.5) / nx * (BX.d1 - BX.d0);
+      var r = evalMPC(xbuf, null);
+      mask[py * nx + px] = r < 0 ? 15 : D.masks[r];
+    }
+  }
+  /* 边界像素加深 + 填充颜色 */
+  for (py = 0; py < ny; py++) {
+    for (px = 0; px < nx; px++) {
+      k = py * nx + px;
+      var m0 = mask[k], edge = false;
+      if (px + 1 < nx && mask[k + 1] !== m0) edge = true;
+      if (py + 1 < ny && mask[k + nx] !== m0) edge = true;
+      var c = edge ? DARK : PAL[m0];
+      colors[k * 3] = c[0]; colors[k * 3 + 1] = c[1]; colors[k * 3 + 2] = c[2];
+    }
+  }
+  var counts = {};
+  for (k = 0; k < mask.length; k++) counts[mask[k]] = (counts[mask[k]] || 0) + 1;
+
+  var off = document.createElement('canvas');
+  off.width = nx; off.height = ny;
+  var octx = off.getContext('2d');
+  var img = octx.createImageData(nx, ny);
+  for (k = 0; k < nx * ny; k++) {
+    img.data[k * 4] = colors[k * 3];
+    img.data[k * 4 + 1] = colors[k * 3 + 1];
+    img.data[k * 4 + 2] = colors[k * 3 + 2];
+    img.data[k * 4 + 3] = 255;
+  }
+  octx.putImageData(img, 0, 0);
+  grid = { nx: nx, ny: ny, mask: mask, counts: counts, canvas: off, ms: performance.now() - t0 };
+  drawLegend();
+}
+
+function drawLegend() {
+  if (!grid) return;
+  var keys = Object.keys(grid.counts).map(Number).sort(function (a, b) { return grid.counts[b] - grid.counts[a]; });
+  var total = grid.nx * grid.ny;
+  var html = '';
+  keys.forEach(function (mk) {
+    if (!grid.counts[mk]) return;
+    html += '<span class="lg"><i style="background:' + maskColor[mk] + '"></i>' +
+      maskLabel(mk) + ' <span style="color:#6b7f96">' + Math.round(grid.counts[mk] / total * 100) + '%</span></span>';
+  });
+  $('legendB').innerHTML = html;
+}
+
+function drawB() {
+  var cv = $('cvB'); if (!cv) return;
+  var g = setup(cv), ctx = g.ctx, w = g.w, h = g.h;
+  var pad = { l: 52, r: 12, t: 12, b: 28 };
+  var X = function (d) { return pad.l + (d - BX.d0) / (BX.d1 - BX.d0) * (w - pad.l - pad.r); };
+  var Y = function (p) { return h - pad.b - (p - BX.p0) / (BX.p1 - BX.p0) * (h - pad.t - pad.b); };
+
+  if (!grid) buildGrid();
+
+  /* paint cached mask image */
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(grid.canvas, X(BX.d0), Y(BX.p1), X(BX.d1) - X(BX.d0), Y(BX.p0) - Y(BX.p1));
+  ctx.restore();
+
+  /* axes */
+  ctx.strokeStyle = 'rgba(140,165,190,.35)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(pad.l, h - pad.b); ctx.lineTo(w - pad.r, h - pad.b); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(pad.l, pad.t); ctx.lineTo(pad.l, h - pad.b); ctx.stroke();
+  ctx.fillStyle = '#6b7f96'; ctx.font = '10.5px ui-monospace,Consolas,monospace';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  [-2, -1, 0, 1, 2].forEach(function (t) { ctx.fillText(t, X(t), h - pad.b + 5); });
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  [-0.3, -0.15, 0, 0.15, 0.3].forEach(function (t) { ctx.fillText(fmt(t, 2), pad.l - 6, Y(t)); });
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#7d90a8'; ctx.font = '11px system-ui,sans-serif';
+  ctx.fillText('ds  [m/s]', pad.l + 2, h - 3);
+  ctx.save();
+  ctx.translate(12, (pad.t + h - pad.b) / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('pitch  [rad]', 0, 0);
+  ctx.restore();
+
+  /* current state dot + probe */
+  var px = X(probe.hover ? probe.ds : S.ds), py = Y(probe.hover ? probe.pitch : S.pitch);
+  ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2);
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.beginPath(); ctx.arc(px, py, 2.4, 0, Math.PI * 2); ctx.fillStyle = '#0b111a'; ctx.fill();
+
+  $('tipB').classList.toggle('show', !!probe.hover);
+  if (probe.hover) {
+    var xx = X(probe.ds), yy = Y(probe.pitch);
+    $('tipB').style.left = xx + 'px';
+    $('tipB').style.top = yy + 'px';
+    $('tipB').textContent = 'ds ' + fmt(probe.ds) + '  pitch ' + fmt(probe.pitch, 2) + '  →  ' + lastHover;
+  }
+}
+
+/* ============================================================ probe panel */
+function updateProbe() {
+  var ds = probe.hover ? probe.ds : S.ds;
+  var pitch = probe.hover ? probe.pitch : S.pitch;
+  var x = makeX(ds, pitch);
+  var u = [0,0,0,0];
+  var r = evalMPC(x, u);
+  lastHover = '#' + r + ' ' + maskLabel(r < 0 ? 15 : D.masks[r]);
+
+  var st = r >= 0 ? D.regions[r] : [0,0,0,0];
+  var free = r >= 0 ? D.masks[r] : 0;
+  var act = [];
+  for (var i = 0; i < 4; i++) if (st[i]) act.push(i);
+
+  var html = '<div style="color:#93a6bd;font-size:12px;margin-bottom:6px">' +
+    (probe.hover ? '悬停探针' : '当前状态') + '　ds=' + fmt(ds) + ' m/s　pitch=' + fmt(pitch, 3) + ' rad</div>';
+  html += '<div style="font-size:13px;line-height:2">区域 <b style="color:#3ddc97">#' + r + '</b>' +
+    '　<code>free_mask=' + free + '</code></div>';
+  html += '<div style="font-family:var(--mono);font-size:12.5px;margin:6px 0 8px;color:#cfe0f0">u = [' +
+    u.map(function (v) { return fmt(v); }).join(', ') + ']</div>';
+
+  if (act.length) {
+    html += '<div style="font-size:12.5px;color:#93a6bd">活跃：' +
+      act.map(function (i) { return CH[i] + (st[i] > 0 ? ' 顶 +' : ' 顶 −') + LIM[i]; }).join('，') + '</div>';
+    /* 选受影响最大的自由通道，展示它和第一个饱和通道的关系 */
+    var j = act[0], mm = D.models[S.model], t = mm.corr[free];
+    var vv = _des.slice();
+    var line = '', bestI = -1, bestK = 0;
+    for (var i2 = 0; i2 < 4; i2++) {
+      if (st[i2]) continue;
+      var kk = Math.abs(t[i2][j]);
+      if (kk > bestK) { bestK = kk; bestI = i2; }
+    }
+    if (bestI >= 0 && bestK > 1e-6) {
+      var k2 = t[bestI][j];
+      line = 'u' + '₀₁₂₃'[bestI] + ' = v' + '₀₁₂₃'[bestI] + ' + ' + fmt(k2, 4) + '·(u' + '₀₁₂₃'[j] +
+        ' − v' + '₀₁₂₃'[j] + ') = ' + fmt(vv[bestI]) + ' + ' + fmt(k2, 4) + '·(' +
+        fmt(u[j]) + ' − ' + fmt(vv[j]) + ') = <b style="color:#3ddc97">' + fmt(u[bestI]) + '</b>';
+    }
+    if (line) html += '<div class="formula" style="margin-top:10px;font-size:12px">' + line + '</div>';
+  } else {
+    html += '<div style="font-size:12.5px;color:#9fe8c6">没有输入顶到边界 → u = v，QP 退化成线性反馈。</div>';
+  }
+  $('probe').innerHTML = html;
+}
+
+/* ============================================================ H heatmap */
+function drawH() {
+  var m = D.models[S.model], H = m.h, sc = m.scale;
+  var maxAbs = 0;
+  for (var i = 0; i < 4; i++) for (var j = 0; j < 4; j++) maxAbs = Math.max(maxAbs, Math.abs(H[i][j] * sc));
+  var html = '<div class="hd"></div>';
+  for (j = 0; j < 4; j++) html += '<div class="hd">' + CHS[j] + '</div>';
+  for (i = 0; i < 4; i++) {
+    html += '<div class="hd">' + CHS[i] + '</div>';
+    for (j = 0; j < 4; j++) {
+      var val = H[i][j] * sc;
+      var frac = Math.min(1, Math.abs(val) / maxAbs);
+      var bg = val >= 0
+        ? 'rgba(61,220,151,' + (0.06 + 0.20 * frac) + ')'
+        : 'rgba(233,161,90,' + (0.06 + 0.24 * frac) + ')';
+      html += '<div class="hcell' + (i === j ? ' diag' : '') + '" data-i="' + i + '" data-j="' + j +
+        '" style="background:' + bg + '">' + fmt(val, val === 0 ? 0 : 2) +
+        (i === j ? '<small>R+模型</small>' : '<small>纯模型</small>') + '</div>';
+    }
+  }
+  $('hgrid').innerHTML = html;
+  $('keig').textContent = fmt(m.eigMin, 1) + ' – ' + fmt(m.eigMax, 1);
+  $('kcond').textContent = fmt(m.eigMax / m.eigMin, 1);
+  document.querySelectorAll('.hcell').forEach(function (c) {
+    c.addEventListener('mouseenter', function () { showH(+c.dataset.i, +c.dataset.j, c); });
+    c.addEventListener('click', function () { showH(+c.dataset.i, +c.dataset.j, c); });
+  });
+  showH(2, 0, document.querySelector('.hcell[data-i="2"][data-j="0"]'));
+}
+
+function showH(i, j, cell) {
+  document.querySelectorAll('.hcell').forEach(function (c) { c.classList.remove('sel'); });
+  if (cell) cell.classList.add('sel');
+  var m = D.models[S.model], H = m.h, sc = m.scale;
+  var val = H[i][j] * sc;
+  var html;
+  if (i === j) {
+    var rpart = [10, 10, 1, 1][i] * D.horizon;
+    html = '<b>H' + i + i + ' = ' + fmt(val, 2) + '</b> = N·R（' + fmt(rpart, 1) + '）+ 模型项（' +
+      fmt(val - rpart, 2) + '）。<br>对角线约七成来自你手调的 R，剩下三成是模型传播项：把 R 调大就是让这个通道更“贵”、更不愿意动。';
+  } else {
+    var coef = -H[i][j] / H[i][i];
+    var jj = CH[j], ii = CH[i];
+    html = '<b>H' + i + j + ' = ' + fmt(val, 2) + '</b>，完全来自模型 —— R 没有交叉项，这是 3 ms 预测里' +
+      '两路力矩对 Q 加权状态的影响自己长出来的。<br>' +
+      '若<b>' + jj + '</b>顶到边界，<b>' + ii + '</b>的补偿系数 = −H' + i + j + '/H' + i + i + ' = <b style="color:#3ddc97">' +
+      fmt(coef, 3) + '</b>：' + jj + '每差 1 N·m，' + ii + '就动 ' + fmt(Math.abs(coef), 2) + ' N·m（方向由越界符号决定）。<br>' +
+      '正值 = 两路在代价里“同向”，负值 = “反向 / 可以互相抵消”。';
+  }
+  $('hexplain').innerHTML = html;
+}
+
+/* ============================================================ static visuals */
+function drawBinom() {
+  var labels = ['0 路饱和', '1 路饱和', '2 路饱和', '3 路饱和', '4 路饱和'];
+  var counts = [1, 8, 24, 32, 16];
+  var html = '';
+  for (var k = 0; k < 5; k++) {
+    html += '<div style="display:flex;align-items:center;gap:10px;margin:6px 0">' +
+      '<span style="font-family:var(--mono);font-size:11px;color:#6b7f96;width:74px">' + labels[k] + '</span>' +
+      '<span style="display:flex;gap:3px;flex-wrap:wrap;flex:1">';
+    for (var n = 0; n < counts[k]; n++) {
+      var hue = k === 0 ? '#22303f' : (k === 4 ? '#2f7d5c' : (k === 1 ? '#2f6b9e' : '#6a5a3a'));
+      html += '<i style="width:11px;height:11px;border-radius:3px;background:' + hue + ';display:inline-block"></i>';
+    }
+    html += '</span><span style="font-family:var(--mono);font-size:12px;color:#93a6bd">' + counts[k] + '</span></div>';
+  }
+  html += '<div style="margin-top:10px;font-family:var(--mono);font-size:12.5px;color:#93a6bd">' +
+    '1 + 8 + 24 + 32 + 16 = <b style="color:#3ddc97">81</b>　（Σ C(4,k)·2ᵏ = 3⁴）</div>';
+  $('binom').innerHTML = html;
+
+  var m16 = '';
+  for (var mk = 0; mk < 16; mk++) {
+    m16 += '<span class="lg" title="free_mask=' + mk + '"><i style="background:' + maskColor[mk] + '"></i>' +
+      '<span style="font-family:var(--mono)">' + mk + '</span>' +
+      '<span style="display:inline-flex;gap:2px">';
+    for (var b = 0; b < 4; b++) {
+      var on = (mk >> b) & 1;
+      m16 += '<i style="width:6px;height:6px;border-radius:2px;background:' + (on ? '#3ddc97' : '#2a3a4d') + '"></i>';
+    }
+    m16 += '</span></span>';
+  }
+  $('masks16').innerHTML = m16;
+}
+
+/* ============================================================ code */
+function hl(src) {
+  return src.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/(#[^\n]*|\/\/[^\n]*)/g, '<span class="cm">$1</span>')
+    .replace(/\b(\d+(?:\.\d+)?(?:e-?\d+)?)\b/g, '<span class="nu">$1</span>');
+}
+
+var CODE1 = [
+'h, f = horizon * R.copy(), np.zeros((4, 10))',
+'ax, bu = np.eye(10), np.zeros((10, 4))',
+'for k in range(1, horizon + 1):',
+'    ax, bu = ad @ ax, ad @ bu + bd      # x_k = A^k·x0 + B_k·u',
+'    weight = p if k == horizon else Q   # 末步用 DARE 终端代价',
+'    h += bu.T @ weight @ bu             # H ← H + ΓᵀQΓ',
+'    f += bu.T @ weight @ ax             # f ← f + ΓᵀQΦ',
+'h = (h + h.T) * 0.5',
+'gain = linalg.solve(h, f, assume_a="pos")   # u = -H⁻¹f·x = -K̂x',
+'h /= np.max(np.diag(h))                      # 归一化，不改变最优解',
+'',
+'# 每个自由集 F 预解一次，存 16 个 4×4',
+'for mask in range(16):',
+'    free  = [i for i in range(4) if mask & (1 << i)]',
+'    active = [i for i in range(4) if i not in free]',
+'    correction[mask][np.ix_(free, active)] = -linalg.solve(',
+'        h[np.ix_(free, free)], h[np.ix_(free, active)])'
+].join('\n');
+
+var CODE2 = [
+'/* 一个区域 = 一条离线算好的仿射律，这里只做 KKT 校验 */',
+'static int region(const WheelLegMPC *c, unsigned r, const float v[4],',
+'                  const float limit[4], float u[4]) {',
+'    const int8_t *status = mpc_regions[r];              /* +1/-1/0 */',
+'    const float (*t)[4] = mpc_correction[c->model][mpc_free_masks[r]];',
+'    const float (*h)[4] = mpc_hessian[c->model];',
+'    for (i) delta[i] = status[i] ? status[i]*limit[i] - v[i] : 0;',
+'    for (i) {',
+'        u[i] = v[i] + Σ_j t[i][j]*delta[j];',
+'        if (status[i]) u[i] = status[i]*limit[i];',
+'        if (fabsf(u[i]) > limit[i] + 2e-5f) return 0;   /* 自由量越界 */',
+'    }',
+'    for (i) { gradient[i] = Σ_j h[i][j]*(u[j]-v[j]); }',
+'    for (i) if (status[i]*gradient[i] > 2e-5f*(1+scale)) return 0;',
+'    return 1;',
+'}',
+'',
+'int wheelleg_mpc_evaluate(...) {',
+'    desired[i] = offset[i] - Σ_j gain[i][j]*x[j];       /* v = -Kx */',
+'    if (region(c, c->region, desired, limits, u)) return 1;  /* 先试上次 */',
+'    for (r = 0; r < 81; ++r)',
+'        if (region(c, r, desired, limits, u)) { c->region = r; return 1; }',
+'    memset(u, 0, 4*sizeof(float)); return 0;            /* 失败清零 */',
+'}'
+].join('\n');
+
+var CODE3 = [
+'/* CalculateTask.cpp：原来这里查 LQR 增益再做一次 4×10 矩阵乘 */',
+'const float limit[4] = {7.0f, 7.0f, 2.0f, 2.0f};  /* 轮, 轮, 髋, 髋 */',
+'float offset[4] = {0, 0, 0, 0};                    /* 位置积分 / 转向差动 */',
+'',
+'if (!wheelleg_mpc_evaluate(&balance, x, limit, offset, u)) {',
+'    /* 返回 0：输入非有限、腿长越界或区域匹配失败 */',
+'    /* 这里应回退到有界 LQR 或清零，绝不能下发未校验的解 */',
+'}',
+'',
+'Fw_L = u[0];  Fw_R = u[1];    /* 注意：表里是 N·m，固件 Fw 的量纲要核对 */',
+'Tp_L = u[2];  Tp_R = u[3];',
+'',
+'/* 初始化只需要一次，换腿长时重新选档 */',
+'wheelleg_mpc_init(&balance);',
+'wheelleg_mpc_select_length(&balance, 0.150f);'
+].join('\n');
+
+/* ============================================================ wiring */
+function syncSliders() {
+  $('sds').value = S.ds; $('syaw').value = S.yaw; $('sth').value = S.th; $('sp').value = S.pitch;
+}
+
+function redraw() {
+  drawA();
+  drawB();
+  updateProbe();
+}
+
+var pend = false;
+function scheduleHeavy() {
+  if (pend) return;
+  pend = true;
+  requestAnimationFrame(function () {
+    pend = false;
+    drawB(); updateProbe();
+  });
+}
+
+function setPreset(name) {
+  if (name === 'push') { S.ds = 0.304; S.yaw = 0.151; S.th = 0.079; S.pitch = 0.142; }
+  else if (name === 'stand') { S.ds = 0; S.yaw = 0; S.th = 0; S.pitch = 0; }
+  else if (name === 'drive') { S.ds = 2.0; S.yaw = 0; S.th = 0; S.pitch = 0.1; }
+  document.querySelectorAll('[data-preset]').forEach(function (b) {
+    b.setAttribute('aria-pressed', String(b.dataset.preset === name));
+  });
+  syncSliders(); redraw();
+}
+
+function init() {
+  /* model select */
+  var sel = $('model');
+  D.lengths.forEach(function (L, i) {
+    var o = document.createElement('option');
+    o.value = i; o.textContent = (L * 1000).toFixed(1) + ' mm';
+    if (i === S.model) o.selected = true;
+    sel.appendChild(o);
+  });
+  sel.addEventListener('change', function () {
+    S.model = +sel.value;
+    gridKey = ''; grid = null;
+    drawH(); redraw();
+  });
+
+  ['sds', 'syaw', 'sth', 'sp'].forEach(function (id) {
+    $(id).addEventListener('input', function (e) {
+      var v = +e.target.value;
+      if (id === 'sds') S.ds = v;
+      if (id === 'syaw') { S.yaw = v; scheduleHeavy(); }
+      if (id === 'sth') { S.th = v; scheduleHeavy(); }
+      if (id === 'sp') S.pitch = v;
+      probe.hover = false;
+      redraw();
+    });
+  });
+
+  document.querySelectorAll('[data-preset]').forEach(function (b) {
+    b.addEventListener('click', function () { setPreset(b.dataset.preset); });
+  });
+
+  /* map interactions */
+  var cvB = $('cvB');
+  function toData(ev) {
+    var r = cvB.getBoundingClientRect();
+    var pad = { l: 52, r: 12, t: 12, b: 28 };
+    var x = (ev.clientX - r.left - pad.l) / (r.width - pad.l - pad.r);
+    var y = (ev.clientY - r.top - pad.b) / (r.height - pad.t - pad.b);
+    return { ds: clamp(BX.d0 + x * (BX.d1 - BX.d0), BX.d0, BX.d1),
+             pitch: clamp(BX.p0 + (1 - y) * (BX.p1 - BX.p0), BX.p0, BX.p1) };
+  }
+  cvB.addEventListener('mousemove', function (ev) {
+    var p = toData(ev);
+    probe.ds = p.ds; probe.pitch = p.pitch; probe.hover = true;
+    drawB(); updateProbe();
+  });
+  cvB.addEventListener('mouseleave', function () {
+    probe.hover = false; drawB(); updateProbe();
+  });
+  cvB.addEventListener('click', function (ev) {
+    var p = toData(ev);
+    S.ds = Math.round(p.ds * 500) / 500;
+    S.pitch = Math.round(p.pitch * 500) / 500;
+    probe.hover = false; syncSliders(); redraw();
+  });
+
+  window.addEventListener('resize', function () {
+    requestAnimationFrame(function () { drawA(); drawB(); });
+  });
+
+  /* code blocks */
+  $('code1').innerHTML = hl(CODE1);
+  $('code2').innerHTML = hl(CODE2);
+  $('code3').innerHTML = hl(CODE3);
+
+  drawBinom();
+  drawH();
+  redraw();
+  selfCheck();
+}
+
+/* ============================================================ self check */
+function selfCheck() {
+  var worst = 0, bad = 0, n = 0;
+  D.cases.forEach(function (cs) {
+    S.model = cs.model;
+    var u = [0,0,0,0];
+    evalMPC(cs.x, u);
+    for (var i = 0; i < 4; i++) {
+      var d = Math.abs(u[i] - cs.u[i]);
+      if (d > worst) worst = d;
+      if (d > 1e-3) bad++;
+    }
+    n++;
+  });
+  S.model = 1;
+  var b = $('selfcheck');
+  if (bad === 0) {
+    b.className = 'badge ok';
+    b.innerHTML = '<span class="dot"></span><span>数据自检通过：' + n + ' 组状态 / 最大误差 ' +
+      worst.toExponential(1) + ' N·m</span>';
+  } else {
+    b.className = 'badge bad';
+    b.innerHTML = '<span class="dot" style="background:#ef6b6b;box-shadow:none"></span><span>' +
+      bad + ' 个通道与参考值不符（最大 ' + worst.toExponential(1) + '）</span>';
+  }
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+else init();
+})();
+</script>
+</body>
+</html>
