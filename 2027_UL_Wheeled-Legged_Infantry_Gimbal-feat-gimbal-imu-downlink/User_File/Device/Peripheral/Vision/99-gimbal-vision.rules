@@ -1,0 +1,2 @@
+# STM32 USB CDC vision link, VID 0483 / PID 5740.
+SUBSYSTEM=="tty", KERNEL=="ttyACM[0-9]*", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5740", ATTRS{product}=="RescueGimbal-CDC", SYMLINK+="ttyUSB0", GROUP="dialout", MODE="0660"

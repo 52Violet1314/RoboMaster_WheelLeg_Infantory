@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "H7_RM / H7_BSP · 工程架构总览",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/Kylin-6/H7_Framework.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "7bc81566138e99c0186d4844fae6113057201538"
+    },
+    "viewBox": [1390, 760],
+    "views": [
+      { "id": "control", "label": "控制主链", "focus": ["hardware", "hal", "bsp", "device", "application"], "note": "从板级外设到设备抽象，再进入机器人控制应用。" },
+      { "id": "realtime", "label": "实时任务", "focus": ["callbacks", "tasks", "system", "device", "application", "bsp"], "note": "中断回调只搬运和唤醒，任务承担计算、检查与发送。" },
+      { "id": "messages", "label": "消息中心", "focus": ["message_center", "system", "application"], "note": "连续状态走 Topic，离散事件走 EventQueue。" }
+    ],
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "frontend": { "label": "业务层" },
+        "backend": { "label": "设备 / 基础设施" },
+        "database": { "label": "算法" },
+        "cloud": { "label": "任务调度" },
+        "security": { "label": "工程约束" },
+        "messagebus": { "label": "消息通道" },
+        "external": { "label": "硬件" }
+      }
+    }
+  },
+  "components": [
+    { "id": "hardware", "type": "external", "label": "板卡与外设", "sublabel": "MC02 外设总线", "pos": [45, 330], "size": [155, 82] },
+    { "id": "hal", "type": "backend", "label": "STM32 HAL / CMSIS", "sublabel": "CubeMX 生成层", "pos": [245, 330], "size": [165, 82], "sources": [{ "path": "Core/Src/main.c" }, { "path": "H7_BSP.ioc" }] },
+    { "id": "bsp", "type": "backend", "label": "Middleware / BSP", "sublabel": "总线、缓冲与回调", "tag": "资源管理与 DMA", "pos": [455, 330], "size": [195, 82], "sources": [{ "path": "User_File/Middleware/BSP/CAN/bsp_can.h" }, { "path": "User_File/Middleware/BSP/UART/bsp_uart.h" }] },
+    { "id": "device", "type": "backend", "label": "Device", "sublabel": "电机 · BMI088 · Flash", "pos": [710, 330], "size": [205, 82], "sources": [{ "path": "User_File/Device/Onboard/BMI088/bsp_bmi088.h" }] },
+    { "id": "application", "type": "frontend", "label": "Application", "sublabel": "控制应用 · 可选 HUD", "tag": "Control 1 kHz · UI 100 Hz", "pos": [1040, 330], "size": [215, 82], "sources": [{ "path": "User_File/Application/RobotCmd/RobotCmd.cpp" }, { "path": "User_File/Task/Control_Task.cpp" }] },
+    { "id": "callbacks", "type": "backend", "label": "Callback 分发", "sublabel": "HAL ISR → BSP / Device", "pos": [455, 105], "size": [195, 72], "sources": [{ "path": "User_File/System/callback/callback.cpp" }] },
+    { "id": "tasks", "type": "cloud", "label": "FreeRTOS Tasks", "sublabel": "BMI088 Event · Control / CAN Tx 1 kHz · Status 100 Hz", "pos": [735, 95], "size": [350, 96], "sources": [{ "path": "User_File/Task/BMI088_Task.cpp" }, { "path": "User_File/Task/Control_Task.cpp" }, { "path": "User_File/Task/StatusTask.cpp" }] },
+    { "id": "system", "type": "backend", "label": "System Services", "sublabel": "Init · IMU · Daemon · Transport · Debug", "pos": [675, 555], "size": [310, 76], "sources": [{ "path": "User_File/System/Init/Init.cpp" }, { "path": "User_File/System/Daemon/daemon.cpp" }, { "path": "User_File/System/Transport/board_transport.h" }] },
+    { "id": "message_center", "type": "messagebus", "label": "Message Center", "sublabel": "Topic<T> + EventQueue<T,N>", "tag": "静态 · 类型安全", "pos": [1015, 535], "size": [240, 96], "sources": [{ "path": "User_File/System/MessageCenter/message_center.h" }, { "path": "User_File/System/MessageCenter/topic.h" }, { "path": "User_File/System/MessageCenter/event_queue.h" }] },
+    { "id": "algorithms", "type": "database", "label": "Algorithm", "sublabel": "PID · 滤波 · VQF · 轨迹 · 数学", "pos": [455, 555], "size": [195, 76], "sources": [{ "path": "User_File/Middleware/Algorithm/PID/alg_pid.cpp" }] },
+    { "id": "memory", "type": "security", "label": "内存与构建约束", "sublabel": "MPU · DMA · Linker", "pos": [245, 555], "size": [165, 76], "sources": [{ "path": "User_Config/Linker/h7_memory.ld" }, { "path": "CMakeLists.txt" }] }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "H7_RM Firmware Project", "wraps": ["hal", "bsp", "device", "application", "callbacks", "tasks", "system", "message_center", "algorithms", "memory"], "pad": 40 }
+  ],
+  "connections": [
+    { "id": "hardware_hal", "from": "hardware", "to": "hal", "label": "寄存器 / IRQ / DMA", "variant": "emphasis", "labelAt": [223, 326] },
+    { "id": "hal_bsp", "from": "hal", "to": "bsp", "label": "HAL Handle 与回调", "route": "straight", "labelAt": [433, 326] },
+    { "id": "bsp_device", "from": "bsp", "to": "device", "label": "收发、缓冲与资源绑定", "labelAt": [680, 326] },
+    { "id": "device_app", "from": "device", "to": "application", "label": "Snapshot / Ready / Feedback", "variant": "emphasis", "fromSide": "right", "toSide": "left", "labelAt": [978, 326] },
+    { "id": "hal_callback", "from": "hal", "to": "callbacks", "label": "完成 / 错误 / EXTI", "fromSide": "top", "toSide": "left" },
+    { "id": "callback_bsp", "from": "callbacks", "to": "bsp", "fromSide": "bottom", "toSide": "top" },
+    { "id": "callback_tasks", "from": "callbacks", "to": "tasks", "label": "线程标志", "labelAt": [670, 91] },
+    { "id": "tasks_device", "from": "tasks", "to": "device", "label": "采样 / 服务 / 状态检查", "fromSide": "bottom", "toSide": "top", "labelAt": [813, 245] },
+    { "id": "tasks_app", "from": "tasks", "to": "application", "label": "控制 / UI 调度", "fromSide": "right", "toSide": "top", "variant": "emphasis" },
+    { "id": "alg_device", "from": "algorithms", "to": "device", "label": "估计与信号处理", "fromSide": "top", "toSide": "bottom" },
+    { "id": "alg_app", "from": "algorithms", "to": "application", "label": "控制与轨迹", "fromSide": "bottom", "toSide": "right", "via": [[552.5, 700], [1370, 700], [1370, 371]], "labelSegment": 1 },
+    { "id": "system_device", "from": "system", "to": "device", "label": "初始化、时间与在线状态", "fromSide": "top", "toSide": "bottom" },
+    { "id": "system_messages", "from": "system", "to": "message_center", "label": "INS_State 发布", "labelAt": [1000, 655] },
+    { "id": "messages_app", "from": "message_center", "to": "application", "label": "Consume · Latest-Value / FIFO", "fromSide": "left", "toSide": "bottom", "variant": "emphasis", "labelAt": [1100, 455] },
+    { "id": "memory_bsp", "from": "memory", "to": "bsp", "label": "DMA 可达性与链接布局", "fromSide": "top", "toSide": "bottom", "variant": "default" },
+    { "id": "app_device", "from": "application", "to": "device", "label": "目标 / 输出许可 / Control", "fromSide": "left", "toSide": "right", "labelAt": [978, 300] },
+    { "id": "app_messages", "from": "application", "to": "message_center", "label": "Publish · Topic / EventQueue", "fromSide": "right", "toSide": "top", "labelAt": [1230, 470], "via": [[1350, 371], [1350, 480], [1135, 480]] },
+    { "id": "tasks_bsp", "from": "tasks", "to": "bsp", "label": "CAN Tx / 周期收发", "fromSide": "left", "toSide": "top" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "数据语义", "items": ["连续状态与控制目标 → Topic<T>", "离散且不可覆盖的动作 → EventQueue<T,N>"] },
+    { "dot": "emerald", "title": "实时边界", "items": ["BMI088 High2 事件驱动，清空约 2 kHz gyro FIFO", "Control High1 1 kHz；Status / UI Low 100 Hz"] },
+    { "dot": "amber", "title": "分层约束", "items": ["BSP 管资源，Device 管协议", "Application 组织机器人行为"] }
+  ]
+}

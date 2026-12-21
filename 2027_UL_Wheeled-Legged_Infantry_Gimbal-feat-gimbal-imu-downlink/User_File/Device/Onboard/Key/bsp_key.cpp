@@ -1,0 +1,94 @@
+/**
+ * @file bsp_key.cpp
+ * @author yssickjgd (1345578933@qq.com)
+ * @brief 板载按键
+ * @version 0.1
+ * @date 2025-08-15 0.1 新建文档
+ *
+ * @copyright USTC-RoboWalker (c) 2025
+ *
+ */
+
+/* Includes ------------------------------------------------------------------*/
+
+#include "bsp_key.h"
+
+/* Private macros ------------------------------------------------------------*/
+
+/* Private types -------------------------------------------------------------*/
+
+/* Private variables ---------------------------------------------------------*/
+
+Class_Key BSP_Key;
+
+/* Private function declarations ---------------------------------------------*/
+
+/* Function prototypes -------------------------------------------------------*/
+
+/**
+ * @brief 初始化按键
+ */
+void Class_Key::Init()
+{
+    Pre_GPIO_State = HAL_GPIO_ReadPin(KEY__INPUT_GPIO_Port, KEY__INPUT_Pin);
+}
+
+/**
+ * @brief 由 TIM1msTask 每 1 ms 根据最近采样值更新按键边沿状态
+ *
+ */
+void Class_Key::TIM_1ms_Process_PeriodElapsedCallback()
+{
+    if (Pre_GPIO_State == KEY_FREE_STATE)
+    {
+        if (Now_GPIO_State == KEY_FREE_STATE)
+        {
+            Key_Status = BSP_Key_Status_FREE;
+        }
+        else
+        {
+            Key_Status = BSP_Key_Status_TRIG_FREE_PRESSED;
+        }
+    }
+    else
+    {
+        if (Now_GPIO_State == KEY_FREE_STATE)
+        {
+            Key_Status = BSP_Key_Status_TRIG_PRESSED_FREE;
+        }
+        else
+        {
+            Key_Status = BSP_Key_Status_PRESSED;
+        }
+    }
+
+    Pre_GPIO_State = Now_GPIO_State;
+}
+
+/**
+ * @brief 由 TIM1msTask 每 50 ms 读取 GPIO；当前采用周期采样，没有连续稳定窗口判定
+ *
+ */
+void Class_Key::TIM_50ms_Read_PeriodElapsedCallback()
+{
+    Now_GPIO_State = HAL_GPIO_ReadPin(KEY__INPUT_GPIO_Port, KEY__INPUT_Pin);
+}
+#ifdef __cplusplus
+// 这段代码只有 C++ 编译器能看到
+extern "C" {
+#endif
+    void BSP_Key_TIM_1ms_Process_PeriodElapsedCallback() {
+        BSP_Key.TIM_1ms_Process_PeriodElapsedCallback();
+    }
+    void BSP_Key_TIM_50ms_Read_PeriodElapsedCallback() {
+        BSP_Key.TIM_50ms_Read_PeriodElapsedCallback();
+    }
+    void BSP_Key_TIM_50ms_Process_PeriodElapsedCallback() {
+        BSP_Key.TIM_50ms_Read_PeriodElapsedCallback();
+    }
+
+#ifdef __cplusplus
+}   
+#endif
+
+/************************ COPYRIGHT(C) USTC-ROBOWALKER **************************/
