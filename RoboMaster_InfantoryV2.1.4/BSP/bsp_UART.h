@@ -57,6 +57,15 @@ void SBUS_RingBuffer_Init(void);
 void SBUS_Data_Input(RingBuffer_t *rb, uint8_t *data, uint16_t len);
 uint8_t SBUS_Frame_Parse_From_Buffer(RingBuffer_t *rb, SBUS_Data_t *sbus_data);
 
+// USART10 串口设备（裁判系统常规链路）
+void Bsp_UART10_Init(void);
+void Bsp_UART10_StartReceive(void);
+void Bsp_UART10_RxEvent(uint16_t size);
+void Bsp_UART10_ErrorRecover(void);
+
+/* 接收数据回调：BSP 中断中弱定义，APP 中强定义并送入协议解析。 */
+void Bsp_UART10_RxCallback(const uint8_t *data, uint16_t length);
+
 #ifdef __cplusplus
 }
 #endif

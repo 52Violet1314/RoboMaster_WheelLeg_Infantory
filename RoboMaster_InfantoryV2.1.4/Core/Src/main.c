@@ -135,6 +135,7 @@ int main(void)
   MX_TIM5_Init();
   MX_SPI6_Init();
   MX_UART7_Init();
+  MX_USART10_UART_Init();
   /* USER CODE BEGIN 2 */
   HAL_GPIO_WritePin(ClassicPower_GPIO_Port, ClassicPower_Pin, GPIO_PIN_RESET);
   HAL_Delay(2000);

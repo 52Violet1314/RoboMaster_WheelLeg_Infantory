@@ -36,6 +36,7 @@ file(GLOB_RECURSE HARDWARE_SRCS "HardWare/*.c")
 file(GLOB_RECURSE APP_TASK_SRCS CONFIGURE_DEPENDS "APP/APP_Task/src/*.cpp")
 file(GLOB_RECURSE APP_SRCS CONFIGURE_DEPENDS "APP/src/*.cpp")
 file(GLOB_RECURSE APP_C_SRCS CONFIGURE_DEPENDS "APP/src/*.c")  # 新增：收集APP目录下的C文件
+file(GLOB_RECURSE REFEREE_2027_SRCS CONFIGURE_DEPENDS "APP/Referee_2027/src/*.c")
 file(GLOB_RECURSE BSP_SRCS CONFIGURE_DEPENDS "BSP/*.c" "BSP/*.cpp")
 
 # 排除 Core/Src/system_stm32h7xx.c，避免重复定义
@@ -60,6 +61,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     ${APP_TASK_SRCS}
     ${APP_SRCS}
     ${APP_C_SRCS}     # 新增：包含APP目录的C文件
+    ${REFEREE_2027_SRCS}
     ${BSP_SRCS}
 )
 
@@ -77,6 +79,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     HardWare  # 确保这个路径存在
     APP/APP_Task/inc
     APP/inc
+    APP/Referee_2027/inc
     BSP
     ${CMAKE_SOURCE_DIR}/../Common
     cmake/stm32cubemx/Core/Inc

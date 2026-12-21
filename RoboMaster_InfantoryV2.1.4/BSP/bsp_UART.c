@@ -1,5 +1,56 @@
 #include "bsp_UART.h"
+#include "usart.h"
 #include <string.h>
+
+#define BSP_UART10_RX_BUFFER_SIZE 128U
+
+static uint8_t s_uart10_rx_buf[BSP_UART10_RX_BUFFER_SIZE]
+    __attribute__((aligned(32), section(".sram4")));
+
+static void Bsp_UART10_StartReceiveInternal(void)
+{
+  SCB_InvalidateDCache_by_Addr((uint32_t *)s_uart10_rx_buf,
+                               sizeof(s_uart10_rx_buf));
+  (void)HAL_UARTEx_ReceiveToIdle_DMA(&huart10, s_uart10_rx_buf,
+                                     sizeof(s_uart10_rx_buf));
+  if (huart10.hdmarx != NULL) {
+    __HAL_DMA_DISABLE_IT(huart10.hdmarx, DMA_IT_HT);
+  }
+}
+
+void Bsp_UART10_Init(void)
+{
+  Bsp_UART10_StartReceiveInternal();
+}
+
+void Bsp_UART10_StartReceive(void)
+{
+  Bsp_UART10_StartReceiveInternal();
+}
+
+/* 由 USART10 DMA Receive-to-Idle 回调调用；回调在中断上下文执行。 */
+void Bsp_UART10_RxEvent(uint16_t size)
+{
+  if (size == 0U) {
+    Bsp_UART10_StartReceiveInternal();
+    return;
+  }
+  if (size > sizeof(s_uart10_rx_buf)) {
+    size = (uint16_t)sizeof(s_uart10_rx_buf);
+  }
+
+  SCB_InvalidateDCache_by_Addr((uint32_t *)s_uart10_rx_buf,
+                               ((uint32_t)size + 31U) & ~31U);
+  Bsp_UART10_RxCallback(s_uart10_rx_buf, size);
+  Bsp_UART10_StartReceiveInternal();
+}
+
+void Bsp_UART10_ErrorRecover(void)
+{
+  SCB_InvalidateDCache_by_Addr((uint32_t *)s_uart10_rx_buf,
+                               sizeof(s_uart10_rx_buf));
+  Bsp_UART10_StartReceiveInternal();
+}
 
 // 全局变量定义
 SBUS_Data_t SBUS_Data;

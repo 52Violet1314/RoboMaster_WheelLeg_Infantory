@@ -10,8 +10,19 @@
 #include "Hipnuv_hi14.h"
 #include "usart.h"
 
+/* USART10 默认弱回调：APP 中强定义后执行裁判数据解析。 */
+__attribute__((weak)) void Bsp_UART10_RxCallback(const uint8_t *data, uint16_t length)
+{
+  (void)data;
+  (void)length;
+}
+
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 {
+  if (huart->Instance == USART10) {
+    Bsp_UART10_RxEvent(Size);
+    return;
+  }
   if (huart->Instance == UART5) {
     /* UART5 DMA buffer holds exactly one SBUS frame.  Reject any impossible
      * callback length before it reaches the ring buffer. */
@@ -78,6 +89,10 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
+  if (huart->Instance == USART10) {
+    Bsp_UART10_ErrorRecover();
+    return;
+  }
   if (huart->Instance == UART5) {
     SCB_InvalidateDCache_by_Addr((void *)rx_buff, BUFF_SIZE);
     HAL_UARTEx_ReceiveToIdle_DMA(&huart5, rx_buff, BUFF_SIZE);
