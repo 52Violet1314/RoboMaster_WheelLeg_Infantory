@@ -1,6 +1,6 @@
 # 双板固定通信协议
 
-当前协议使用CAN（Controller Area Network，控制器局域网）标准数据帧，1 Mbit/s，固定8字节。
+当前协议使用CAN FD+BRS（Controller Area Network with Flexible Data-Rate，控制器局域网）标准数据帧，仲裁段1 Mbit/s、数据段5 Mbit/s、采样点75%，固定8字节。
 下板工程Agent的完整字段清单、独立C接口、发送示例和验收要求见
 [下板对接任务](../../../docs/LOWER_BOARD_GIMBAL_HANDOFF.md)。两份源码
 [gimbal_link_protocol.h](gimbal_link_protocol.h)/[gimbal_link_protocol.c](gimbal_link_protocol.c)
@@ -100,7 +100,7 @@ BoardTransport_SendMouseCommand使用已有非阻塞发送队列，成功后递�
 ## 云台惯性Yaw下发（0x82）
 
 为底盘跟随提供数据；本次只完成数据链路，未接入跟随控制器。
-使用CAN（Controller Area Network，控制器局域网）标准数据帧、1 Mbit/s、8字节，
+使用CAN FD+BRS（Controller Area Network with Flexible Data-Rate，控制器局域网）标准数据帧、仲裁段1 Mbit/s、数据段5 Mbit/s、采样点75%、8字节，
 上板CAN2→下板CAN3，独立标识`0x82`，每1ms控制周期提交一次（目标1000Hz）。
 
 | 字节位置 | 字段 | 编码 | 单位 | 范围/方向 |

@@ -44,37 +44,30 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined library search paths
 )
 
-# Add sources to executable
+# Add user sources to executable
+file(GLOB_RECURSE BSP_SRCS CONFIGURE_DEPENDS "BSP/*.c" "BSP/*.cpp")
+file(GLOB_RECURSE HARDWARE_SRCS CONFIGURE_DEPENDS "HardWare/*.c" "HardWare/*.cpp")
+file(GLOB_RECURSE ALGORITHM_SRCS CONFIGURE_DEPENDS "Algorithm/src/*.c" "Algorithm/src/*.cpp")
+file(GLOB_RECURSE APP_SRCS CONFIGURE_DEPENDS "APP/src/*.c" "APP/src/*.cpp" "APP/APP_Task/src/*.c" "APP/APP_Task/src/*.cpp")
+file(GLOB_RECURSE REFEREE_2027_SRCS CONFIGURE_DEPENDS "APP/Referee_2027/src/*.c")
+
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-    User/Algorithm/src/s_curve.c
-    User/Algorithm/src/ESO.c
-    User/Algorithm/src/Pid.cpp
-    User/Communication/src/Remote.c
-    User/Communication/src/Vision.c
-    User/Communication/src/Refree.c
-    User/Communication/src/Imu.c
-    User/Communication/src/Hipnuc_Command.c
-    User/Communication/src/Can_Motor.c
-    User/Communication/src/Fric.c
-    User/Bsp/src/Can_Filter.c
-    User/Bsp/src/Ring_Buffer.c
-    User/Bsp/src/Log.c
-    User/Bsp/src/Log_Weak.c
-    User/Bsp/src/Interrupt.c
-    User/Application/src/Task_Debug.c
-    User/Application/src/Task_Imu.c
-    User/Application/src/Task_Input.c
-    User/Application/src/Task_Can.c
-    User/Application/src/Task_Mode.cpp
-    User/Application/src/Task_Gimbal.cpp
+    ${BSP_SRCS}
+    ${HARDWARE_SRCS}
+    ${ALGORITHM_SRCS}
+    ${APP_SRCS}
+    ${REFEREE_2027_SRCS}
 )
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
-    User/Algorithm/inc
-    User/Communication/inc
-    User/Bsp/inc
-    User/Application/inc
+    BSP
+    HardWare
+    Algorithm/inc
+    APP/inc
+    APP/APP_Task/inc
+    APP/Referee_2027/inc
+    Drivers/CMSIS/DSP/Include
 )
 
 # Add project symbols (macros)
@@ -86,8 +79,11 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
 list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)
 
 # Add linked libraries
+set(CMSIS_DSP_LIB ${CMAKE_SOURCE_DIR}/Drivers/CMSIS/DSP/Lib/GCC)
+
 target_link_libraries(${CMAKE_PROJECT_NAME}
     stm32cubemx
+    ${CMSIS_DSP_LIB}/libarm_cortexM7lfsp_math.a
 
     # Add user defined libraries
 )

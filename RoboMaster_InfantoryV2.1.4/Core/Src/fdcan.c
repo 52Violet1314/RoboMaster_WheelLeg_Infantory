@@ -146,9 +146,9 @@ void MX_FDCAN3_Init(void)
   hfdcan3.Init.NominalTimeSeg1 = 59;
   hfdcan3.Init.NominalTimeSeg2 = 20;
   hfdcan3.Init.DataPrescaler = 1;
-  hfdcan3.Init.DataSyncJumpWidth = 3;
-  hfdcan3.Init.DataTimeSeg1 = 12;
-  hfdcan3.Init.DataTimeSeg2 = 3;
+  hfdcan3.Init.DataSyncJumpWidth = 4;
+  hfdcan3.Init.DataTimeSeg1 = 11;
+  hfdcan3.Init.DataTimeSeg2 = 4;
   hfdcan3.Init.MessageRAMOffset = 1440;
   hfdcan3.Init.StdFiltersNbr = 4;
   hfdcan3.Init.ExtFiltersNbr = 4;

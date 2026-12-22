@@ -166,6 +166,8 @@ standard names. */
 
 /* USER CODE BEGIN Defines */
 /* Section where parameter definitions can be added (for instance, to override default ones in FreeRTOS.h) */
+/* HAL uses TIM6, and this build uses the native FreeRTOS API. */
+#define xPortSysTickHandler SysTick_Handler
 /* USER CODE END Defines */
 
 #endif /* FREERTOS_CONFIG_H */

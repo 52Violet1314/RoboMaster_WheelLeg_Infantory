@@ -200,8 +200,8 @@ static uint8_t dm_motor_feedback_valid(const FDCAN_RxHeaderTypeDef *header,
 
 void bsp_can_init(void) {
 
-  /* 板间链路使用经典 CAN，80 MHz / (1 + 59 + 20) = 1 Mbit/s。 */
-  bsp_fdcan_set_baud(&hfdcan3, CAN_CLASS, CAN_BR_1M);
+  /* 板间链路使用 CAN FD+BRS：仲裁段 1 Mbit/s，数据段 5 Mbit/s，采样点 75%。 */
+  bsp_fdcan_set_baud(&hfdcan3, CAN_FD_BRS, CAN_BR_5M);
   can_filter_init();
   HAL_FDCAN_Start(&hfdcan1); // 开启FDCAN
   HAL_FDCAN_Start(&hfdcan2);
@@ -381,10 +381,10 @@ void bsp_fdcan_set_baud(hcan_t *hfdcan, uint8_t mode, uint8_t baud) {
       break; // sample point 75%
     case CAN_BR_5M:
       dat_brp = 1;
-      dat_seg1 = 12;
-      dat_seg2 = 3;
-      dat_sjw = 3;
-      break; // sample point 81.25%
+      dat_seg1 = 11;
+      dat_seg2 = 4;
+      dat_sjw = 4;
+      break; // sample point 75%
     }
     nom_brp = 1;
     nom_seg1 = 59;
@@ -471,10 +471,6 @@ uint8_t fdcanx_send_data(hcan_t *hfdcan, uint16_t id, uint8_t *data,
                          uint32_t len) {
   int index = hfdcan == &hfdcan1 ? 0 : (hfdcan == &hfdcan2 ? 1 : -1);
   FDCAN_TxHeaderTypeDef pTxHeader = pTxHeaderBase;
-  if (hfdcan == &hfdcan3) {
-    pTxHeader.FDFormat = FDCAN_CLASSIC_CAN;
-    pTxHeader.BitRateSwitch = FDCAN_BRS_OFF;
-  }
   pTxHeader.Identifier = id;
   pTxHeader.DataLength = len_to_dlc(len);
   taskENTER_CRITICAL();
@@ -676,7 +672,7 @@ void fdcan3_rx_callback(void) {
          HAL_OK) {
     if (pRxHeader.IdType == FDCAN_STANDARD_ID &&
         pRxHeader.RxFrameType == FDCAN_DATA_FRAME &&
-        pRxHeader.FDFormat == FDCAN_CLASSIC_CAN &&
+        pRxHeader.FDFormat == FDCAN_FD_CAN &&
         pRxHeader.DataLength == FDCAN_DLC_BYTES_8) {
       GimbalLink_RxFromISR(pRxHeader.Identifier, buf);
     }

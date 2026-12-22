@@ -19,7 +19,7 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "FreeRTOS.h"
-#include "cmsis_os2.h"
+#include "task.h"
 #include "dma.h"
 #include "fdcan.h"
 #include "tim.h"
@@ -28,8 +28,9 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "Interrupt.h"
+#include "bsp_Interrupt.h"
 #include "Can_Motor.h"
+#include "app_main.hpp"
 
 /* USER CODE END Includes */
 
@@ -132,14 +133,8 @@ int main(void)
   {
      Error_Handler();
   }
+  app_main();
   /* USER CODE END 2 */
-
-  /* Init scheduler */
-  osKernelInitialize();  /* Call init function for freertos objects (in cmsis_os2.c) */
-  MX_FREERTOS_Init();
-
-  /* Start scheduler */
-  osKernelStart();
 
   /* We should never get here as control is now taken by the scheduler */
 
